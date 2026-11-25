@@ -86,20 +86,18 @@ func (t *IncidentType) timelineBlock(ctx context.Context, input Payload) (conten
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		members = append(members, content.NewKeyedItem(t.timelineType, NoteKey(note.ID), note.CreatedAt.UTC(),
-			NoteTimelineEntry(note, input.Incident.URL)))
+		members = append(members, content.NewKeyedItem(t.timelineType, NoteKey(note.ID), note.CreatedAt.UTC(), NoteTimelineEntry(note, input.Incident.URL), nil))
 	}
 	for _, entry := range input.LogEntries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		members = append(members, content.NewKeyedItem(t.timelineType, LogEntryKey(entry.ID), entry.CreatedAt.UTC(),
-			LogTimelineEntry(entry, input.Incident.URL)))
+		members = append(members, content.NewKeyedItem(t.timelineType, LogEntryKey(entry.ID), entry.CreatedAt.UTC(), LogTimelineEntry(entry, input.Incident.URL), nil))
 	}
 	if len(members) == 0 {
 		return nil, nil
 	}
-	return t.timelineType.NewCollection(members)
+	return t.timelineType.NewCollection(members, nil)
 }
 
 // validatePayload checks what the payload schema cannot express: the

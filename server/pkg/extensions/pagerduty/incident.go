@@ -67,20 +67,28 @@ func renderIncident(item content.Item[Incident]) (string, error) {
 	return fmt.Sprintf("[PagerDuty incident %s](%s)\n", escapeMarkdownLabel(incident.ID), incident.URL), nil
 }
 
+// Present maps the enriched summary Markdown (/content/text) and the
+// separately displayed incident ID (/content/id) as distinct sources. The
+// placeholder link shown before enrichment is generated and not mapped.
 func (t *IncidentType) Present(record content.Record) (content.Presentation, error) {
 	item, err := content.ItemView[Incident](record)
 	if err != nil {
 		return content.Presentation{}, err
 	}
+	incident := item.ContentValue
 	markdown, err := renderIncident(item)
 	if err != nil {
 		return content.Presentation{}, err
 	}
+	if incident.Enriched() {
+		markdown = content.Source(content.ContentPath(content.FieldSegment("text"))).Inline(incident.Text)
+	}
+	id := content.Source(content.ContentPath(content.FieldSegment("id"))).Inline(incident.ID)
 	return content.Presentation{Cards: []content.Card{{
 		Title:    "PagerDuty incident",
 		Markdown: markdown,
-		Fields:   []content.Field{{Label: "Incident", Value: item.ContentValue.ID}},
-		Links:    []content.Link{{Label: "Open in PagerDuty", URL: item.ContentValue.URL}},
+		Fields:   []content.Field{{Label: "Incident", Value: id}},
+		Links:    []content.Link{{Label: "Open in PagerDuty", URL: incident.URL}},
 	}}}, nil
 }
 

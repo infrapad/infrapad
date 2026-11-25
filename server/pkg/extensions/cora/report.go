@@ -131,7 +131,8 @@ func (t *ReportType) Expand(_ context.Context, existing content.Record, payload 
 		Agent: AgentName,
 		Text:  input.Text,
 		URL:   report.URL,
-	})
+	}, nil)
+
 	return content.ExpansionResult{
 		Record: primary,
 		Blocks: []content.EmittedBlock{{Record: message}},

@@ -70,10 +70,11 @@ _#attachmentKeyPrefix:         "url:"
 #SourceMessage: {
 	// The Slack message timestamp is the stable source identity and must
 	// be nonblank; well-formedness and uniqueness are semantic checks of
-	// the expander/converter.
+	// the expander/converter. It is embedded in the generated member key
+	// and therefore uses the shared identity-key alphabet.
 
 	// Ts is the Slack message timestamp; it is the stable source identity.
-	ts: =~"\\S" @go(Ts)
+	ts: =~"^[A-Za-z0-9._:-]+$" @go(Ts)
 
 	// User is the raw Slack user ID, empty when the message has no author.
 	user?: string @go(User)

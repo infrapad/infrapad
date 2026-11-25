@@ -117,12 +117,12 @@ func (t *RefType) Expand(ctx context.Context, existing content.Record, payload j
 	if p.Invalid {
 		// A fresh (unregistered) type instance makes the output invalid.
 		result.Blocks = append(result.Blocks, content.EmittedBlock{
-			Record: content.NewKeyedItem(core.NewMarkdownType(), "invalid", at, core.Markdown{Text: "x"}),
+			Record: content.NewKeyedItem(core.NewMarkdownType(), "invalid", at, core.Markdown{Text: "x"}, nil),
 		})
 	}
 	for n, child := range p.Children {
 		result.Blocks = append(result.Blocks, content.EmittedBlock{
-			Record:           content.NewKeyedItem(t, child.Name, at.Add(time.Duration(n)*time.Minute), Ref{Name: child.Name}),
+			Record:           content.NewKeyedItem(t, child.Name, at.Add(time.Duration(n)*time.Minute), Ref{Name: child.Name}, nil),
 			ExpansionPayload: child.Payload,
 		})
 	}
@@ -132,7 +132,7 @@ func (t *RefType) Expand(ctx context.Context, existing content.Record, payload j
 			return content.ExpansionResult{}, err
 		}
 		result.Blocks = append(result.Blocks, content.EmittedBlock{
-			Record:           content.NewKeyedItem(t, "repeat", at, item.ContentValue),
+			Record:           content.NewKeyedItem(t, "repeat", at, item.ContentValue, nil),
 			ExpansionPayload: payload,
 		})
 	}

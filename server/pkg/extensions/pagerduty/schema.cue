@@ -171,9 +171,13 @@ _#incidentMdHeader: {
 	details?: _ @go(Details,json.RawMessage)
 }
 
+// _identityKey is the shared identity-key alphabet (content.IdentityKeyPattern);
+// note and log-entry IDs are embedded in generated member keys.
+_identityKey: =~"^[A-Za-z0-9._:-]+$"
+
 // SourceNote is one human-written incident note.
 #SourceNote: {
-	id: _nonblank & {
+	id: _nonblank & _identityKey & {
 		string
 	} @go(ID)
 	created_at:   time.Time @go(CreatedAt)
@@ -184,7 +188,7 @@ _#incidentMdHeader: {
 
 // SourceLogEntry is one incident log entry.
 #SourceLogEntry: {
-	id: _nonblank & {
+	id: _nonblank & _identityKey & {
 		string
 	} @go(ID)
 	created_at: time.Time @go(CreatedAt)

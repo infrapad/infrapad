@@ -93,15 +93,15 @@ func conversationAt(t *testing.T, f *fixture, members ...member) content.Record 
 	t.Helper()
 	items := make([]content.KeyedRecord, len(members))
 	for n, m := range members {
-		items[n] = content.NewKeyedItem(f.conversationType, m.key, m.ts, slack.Message{Author: "author", Body: m.key})
+		items[n] = content.NewKeyedItem(f.conversationType, m.key, m.ts, slack.Message{Author: "author", Body: m.key}, nil)
 	}
-	collection, err := f.conversationType.NewCollection(items)
+	collection, err := f.conversationType.NewCollection(items, nil)
 	testutil.NoErr(t, err)
 	return collection
 }
 
 func agentAt(f *fixture, key string, ts time.Time) content.Record {
-	return content.NewKeyedItem(f.agentType, key, ts, aiagent.Message{Agent: "agent", Text: key})
+	return content.NewKeyedItem(f.agentType, key, ts, aiagent.Message{Agent: "agent", Text: key}, nil)
 }
 
 func blockNumbers(blocks []model.Block) []model.BlockNumber {

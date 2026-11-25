@@ -33,7 +33,7 @@ func (t *IncidentType) matcherBlock(matcher *prometheus.AlertsMatcher, results *
 		return nil, fmt.Errorf("encode matcher payload: %w", err)
 	}
 	return &content.EmittedBlock{
-		Record:           content.NewKeyedItem(t.matcherType, AlertsMatcherKey, matcher.Since, *matcher),
+		Record:           content.NewKeyedItem(t.matcherType, AlertsMatcherKey, matcher.Since, *matcher, nil),
 		ExpansionPayload: payload,
 	}, nil
 }

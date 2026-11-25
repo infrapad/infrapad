@@ -40,11 +40,15 @@ _nonblank:       =~"\\S"
 	} @go(URL)
 }
 
+// _identityKey is the shared identity-key alphabet (content.IdentityKeyPattern);
+// the payload report ID is embedded in the generated message key.
+_identityKey: =~"^[A-Za-z0-9._:-]+$"
+
 // Payload is the transient input of a Cora/Report expansion: the complete
 // current state of one report. It is never persisted.
 #Payload: {
 	// ReportID must match the referenced report.
-	report_id: _nonblank & {
+	report_id: _nonblank & _identityKey & {
 		string
 	} @go(ReportID)
 

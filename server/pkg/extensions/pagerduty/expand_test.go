@@ -59,8 +59,7 @@ func TestIncidentExpansion(t *testing.T) {
 	testutil.NoErr(t, err)
 	incidentType, err := registry.Lookup(pagerduty.IncidentTypeName)
 	testutil.NoErr(t, err)
-	reference := content.NewKeyedItem(incidentType, "generated-incident", at("09:00"),
-		pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL})
+	reference := content.NewKeyedItem(incidentType, "generated-incident", at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL}, nil)
 
 	result, err := expand(registry, reference, incidentPayload())
 	testutil.NoErr(t, err)
@@ -82,6 +81,16 @@ func TestIncidentExpansion(t *testing.T) {
 	}
 	if original, _ := content.ItemView[pagerduty.Incident](reference); original.ContentValue.Text != "" {
 		t.Fatal("expansion mutated the input record")
+	}
+	// The summary and the separately displayed ID are distinct sources.
+	sources, err := incidentType.(content.Presenter).Present(result.Record)
+	testutil.NoErr(t, err)
+	card := sources.Cards[0]
+	if spans := testutil.SourceSpans(t, result.Record, card.Markdown); len(spans) != 1 || spans[0].Path != "/content/text" {
+		t.Fatalf("unexpected summary sources: %+v", spans)
+	}
+	if spans := testutil.SourceSpans(t, result.Record, card.Fields[0].Value); len(spans) != 1 || spans[0].Path != "/content/id" {
+		t.Fatalf("unexpected ID sources: %+v", spans)
 	}
 
 	// One timeline collection with stable keys, source times, attribution,
@@ -199,8 +208,7 @@ func TestIncidentTimestampRefresh(t *testing.T) {
 	testutil.NoErr(t, err)
 	incidentType, err := registry.Lookup(pagerduty.IncidentTypeName)
 	testutil.NoErr(t, err)
-	reference := content.NewKeyedItem(incidentType, "generated-incident", at("09:00"),
-		pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL})
+	reference := content.NewKeyedItem(incidentType, "generated-incident", at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL}, nil)
 
 	// Later, then earlier, then a fractional non-UTC time; each refresh is
 	// authoritative and keeps the exact source time, normalized to UTC.
@@ -232,7 +240,7 @@ func TestIncidentTimestampRefresh(t *testing.T) {
 	}
 
 	// A plain (keyless) primary is copied the same way.
-	plain := content.NewItem(incidentType, at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL})
+	plain := content.NewItem(incidentType, at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL}, nil)
 	result, err := expand(registry, plain, incidentPayload())
 	testutil.NoErr(t, err)
 	primary, err := content.ItemView[pagerduty.Incident](result.Record)
@@ -250,7 +258,7 @@ func TestIncidentExpansionValidation(t *testing.T) {
 	testutil.NoErr(t, err)
 	incidentType, err := registry.Lookup(pagerduty.IncidentTypeName)
 	testutil.NoErr(t, err)
-	reference := content.NewItem(incidentType, at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL})
+	reference := content.NewItem(incidentType, at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL}, nil)
 
 	cases := []struct {
 		name   string
@@ -332,7 +340,7 @@ func TestIncidentQueryResultsForwarding(t *testing.T) {
 	testutil.NoErr(t, err)
 	incidentType, err := registry.Lookup(pagerduty.IncidentTypeName)
 	testutil.NoErr(t, err)
-	reference := content.NewItem(incidentType, at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL})
+	reference := content.NewItem(incidentType, at("09:00"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL}, nil)
 	results := &prometheus.QueryResults{
 		Start: at("12:00"), End: at("14:00"), StepSeconds: 15,
 		Series: []prometheus.Series{{Labels: map[string]string{"alertname": "NodeDown"},

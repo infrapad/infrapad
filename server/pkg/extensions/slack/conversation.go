@@ -46,14 +46,18 @@ func (*ConversationType) DecodeJSON(data json.RawMessage) (content.Content, erro
 	return message, nil
 }
 
-func (t *ConversationType) NewCollection(items []content.KeyedRecord) (content.GroupableRecord, error) {
-	return content.NewCollection[Message](t, items)
+func (t *ConversationType) NewCollection(items []content.KeyedRecord, annotations []content.Annotation) (content.GroupableRecord, error) {
+	return content.NewCollection[Message](t, items, annotations)
 }
 
 // conversationTimestampFormat is the full UTC event timestamp rendered in
 // each conversation member header.
 const conversationTimestampFormat = "2006-01-02 15:04:05 MST"
 
+// Present maps each message as a whole-member source wrapping its
+// header (omitted for consecutive messages of one author), the exact
+// canonical body (/items/@key/content/body), and atomic attachments
+// (/items/@key/content/attachments/@attachment-key) shown by their links.
 func (*ConversationType) Present(record content.Record) (content.Presentation, error) {
 	collection, err := content.CollectionView[Message](record)
 	if err != nil {
@@ -81,27 +85,33 @@ func renderConversationMarkdown(collection content.GroupableCollection[Message],
 	var out strings.Builder
 	for i, item := range collection.Items {
 		message := item.ContentValue
+		var member strings.Builder
 		if forPresentation && i > 0 && sameConversationAuthor(collection.Items[i-1].ContentValue, message) {
-			out.WriteString("\n")
+			member.WriteString("\n")
 		} else {
 			header := fmt.Sprintf("- **%s** · %s", message.Author, item.Timestamp().UTC().Format(conversationTimestampFormat))
 			if message.URL != "" {
 				header += fmt.Sprintf(" · [source](%s)", message.URL)
 			}
-			out.WriteString(header)
+			member.WriteString(header)
 			// A soft newline is collapsed into a space by Markdown renderers.
-			out.WriteString("  \n")
+			member.WriteString("  \n")
 		}
 		body := messageMarkdown(message.Body, message.Attachments)
 		if forPresentation {
-			body = presentMessage(message)
+			body = presentMessage(item.Key(), message)
 		}
 		for _, line := range strings.Split(body, "\n") {
 			if line != "" {
-				out.WriteString("  ")
-				out.WriteString(line)
+				member.WriteString("  ")
+				member.WriteString(line)
 			}
-			out.WriteString("\n")
+			member.WriteString("\n")
+		}
+		if forPresentation {
+			out.WriteString(content.Source(content.MemberPath(item.Key())).Inline(member.String()))
+		} else {
+			out.WriteString(member.String())
 		}
 	}
 	return out.String(), nil
@@ -109,15 +119,16 @@ func renderConversationMarkdown(collection content.GroupableCollection[Message],
 
 // presentMessage composes the canonical body with a compact list of
 // attachment links, omitting attachment details.
-func presentMessage(message Message) string {
+func presentMessage(key string, message Message) string {
 	var parts []string
 	if message.Body != "" {
-		parts = append(parts, message.Body)
+		parts = append(parts, content.Source(content.MemberContentPath(key, content.FieldSegment("body"))).Inline(message.Body))
 	}
 	if len(message.Attachments) > 0 {
 		links := make([]string, len(message.Attachments))
 		for i, attachment := range message.Attachments {
-			links[i] = "- " + attachment.Link
+			path := content.MemberContentPath(key, content.FieldSegment("attachments"), content.KeySegment(attachment.Key))
+			links[i] = "- " + content.AtomicSource(path).Inline(attachment.Link)
 		}
 		parts = append(parts, strings.Join(links, "\n"))
 	}

@@ -36,14 +36,16 @@ func TestRenderDocumentFormat(t *testing.T) {
 				Record: content.NewItem(markdownType, ts, core.Markdown{
 					Text:   "Notes\n```yaml\nkey: value\n```",
 					Extras: map[string]any{"source": "x: y"},
-				})},
+				}, nil),
+			},
 			{BlockNumber: 2, RevisionNumber: 1, Type: prometheus.AlertsMatcherTypeName, ParentBlockNumber: &parent,
 				Record: content.NewItem(alertsType, ts, prometheus.AlertsMatcher{
 					LabelsMatchers: []map[string][]string{{"alertname": {"Down"}}},
 					Since:          ts,
-				})},
+				}, nil),
+			},
 			{BlockNumber: 3, RevisionNumber: 1, Type: core.MarkdownTypeName,
-				Record: content.NewItem(markdownType, ts, core.Markdown{Text: "plain\n"})},
+				Record: content.NewItem(markdownType, ts, core.Markdown{Text: "plain\n"}, nil)},
 		},
 	}
 	got, err := renderDocumentMarkdown(doc)
@@ -84,7 +86,7 @@ func TestRenderDocumentFormat(t *testing.T) {
 
 	// A body rendering failure fails the whole export with block context.
 	doc.Blocks = append(doc.Blocks, model.Block{BlockNumber: 4, RevisionNumber: 1, Type: "Test/Broken",
-		Record: content.NewItem[any](brokenType{}, ts, nil)})
+		Record: content.NewItem[any](brokenType{}, ts, nil, nil)})
 	if out, err := renderDocumentMarkdown(doc); err == nil || out != "" ||
 		!strings.Contains(err.Error(), "block 4 (Test/Broken)") || !errors.Is(err, errBroken) {
 		t.Fatalf("expected a block 4 rendering failure without output, got %q, %v", out, err)
@@ -100,7 +102,7 @@ func TestParseRenderedDocument(t *testing.T) {
 	rendered, err := renderDocumentMarkdown(model.Document{
 		Uid: "doc-1", Title: "t", Status: model.ActiveDocument,
 		Blocks: []model.Block{{BlockNumber: 4, RevisionNumber: 1, Type: core.MarkdownTypeName, AuthorID: "a b\n\"c\"",
-			Record: content.NewItem(markdownType, ts, core.Markdown{Text: "x", Extras: map[string]any{"k": "v"}})}},
+			Record: content.NewItem(markdownType, ts, core.Markdown{Text: "x", Extras: map[string]any{"k": "v"}}, nil)}},
 	})
 	if err != nil {
 		t.Fatalf("renderDocumentMarkdown: %v", err)

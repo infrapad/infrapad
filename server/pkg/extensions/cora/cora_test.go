@@ -24,8 +24,7 @@ const reportText = "# Root cause\n\nPool exhaustion.\n\n```sh\nkubectl get pods\
 func TestReportExpansion(t *testing.T) {
 	registry, reportType := newRegistry(t)
 	at := time.Date(2026, 1, 1, 10, 5, 0, 0, time.FixedZone("CET", 3600))
-	reference := content.NewItem(reportType, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
-		cora.Report{ReportID: "r-1", URL: reportURL})
+	reference := content.NewItem(reportType, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), cora.Report{ReportID: "r-1", URL: reportURL}, nil)
 
 	result, err := expand(registry, reference, map[string]any{"report_id": "r-1", "timestamp": at, "text": reportText})
 	testutil.NoErr(t, err)
@@ -72,8 +71,7 @@ func TestReportExpansion(t *testing.T) {
 func TestReportTimestampRefresh(t *testing.T) {
 	registry, reportType := newRegistry(t)
 	base := time.Date(2026, 1, 1, 10, 5, 0, 0, time.FixedZone("CET", 3600))
-	reference := content.NewItem(reportType, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
-		cora.Report{ReportID: "r-1", URL: reportURL})
+	reference := content.NewItem(reportType, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), cora.Report{ReportID: "r-1", URL: reportURL}, nil)
 
 	// Later, then earlier, then a fractional non-UTC time; each refresh is
 	// authoritative and keeps the exact source time, normalized to UTC.
@@ -98,7 +96,7 @@ func TestReportTimestampRefresh(t *testing.T) {
 	}
 
 	// A keyed primary is copied with its key preserved.
-	keyed := content.NewKeyedItem(reportType, "generated-report", base, cora.Report{ReportID: "r-1", URL: reportURL})
+	keyed := content.NewKeyedItem(reportType, "generated-report", base, cora.Report{ReportID: "r-1", URL: reportURL}, nil)
 	result, err := expand(registry, keyed, map[string]any{"report_id": "r-1", "timestamp": fractional, "text": reportText})
 	testutil.NoErr(t, err)
 	view, err := content.KeyedItemView[cora.Report](result.Record)
@@ -119,7 +117,7 @@ func TestReportMarkdown(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	// Markdown creation starts from an empty seed.
-	seed := content.NewItem(reportType, now, cora.Report{})
+	seed := content.NewItem(reportType, now, cora.Report{}, nil)
 	created, err := reportType.UpdateMarkdownHeader(seed, content.MarkdownFields{"report_id": "r-[1]"})
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, registry.ValidateRecord(created))
@@ -129,7 +127,7 @@ func TestReportMarkdown(t *testing.T) {
 		t.Fatalf("unexpected body: %q", body)
 	}
 
-	stored := content.NewItem(reportType, now, cora.Report{ReportID: "r-1", URL: reportURL})
+	stored := content.NewItem(reportType, now, cora.Report{ReportID: "r-1", URL: reportURL}, nil)
 	body, err = reportType.RenderMarkdown(stored)
 	testutil.NoErr(t, err)
 	if body != "[Cora report r-1]("+reportURL+")\n" {
@@ -156,7 +154,7 @@ func TestReportMarkdown(t *testing.T) {
 		"blank id":     {ReportID: " "},
 		"relative url": {ReportID: "r-1", URL: "/reports/r-1"},
 	} {
-		if err := registry.ValidateRecord(content.NewItem(reportType, now, value)); err == nil {
+		if err := registry.ValidateRecord(content.NewItem(reportType, now, value, nil)); err == nil {
 			t.Fatalf("%s: expected validation error", name)
 		}
 	}

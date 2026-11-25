@@ -29,7 +29,7 @@ func TestMembershipMatcher(t *testing.T) {
 		return conversationRecord(t, f.conversationType, keys...)
 	}
 	agent := func(keys ...string) content.Record {
-		return content.NewKeyedItem(f.agentType, keys[0], identityTS, aiagent.Message{Agent: "agent", Text: "message " + keys[0]})
+		return content.NewKeyedItem(f.agentType, keys[0], identityTS, aiagent.Message{Agent: "agent", Text: "message " + keys[0]}, nil)
 	}
 
 	cases := []struct {
@@ -140,7 +140,7 @@ func TestGeneratedWriteRejection(t *testing.T) {
 	testutil.NoErr(t, err)
 
 	// Generated children require keyed records.
-	unkeyed := content.NewItem(f.conversationType, identityTS, slack.Message{Author: "a", Body: "b"})
+	unkeyed := content.NewItem(f.conversationType, identityTS, slack.Message{Author: "a", Body: "b"}, nil)
 	tx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	if _, err := ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, thread.BlockNumber, unkeyed, "host"); err == nil || !controller.IsInvalidInput(err) {
@@ -155,7 +155,7 @@ func TestGeneratedWriteRejection(t *testing.T) {
 	convRecord := conversationRecord(t, f.conversationType, "m1", "m2")
 	convBlock, err := ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, thread.BlockNumber, convRecord, "host")
 	testutil.NoErr(t, err)
-	agent := content.NewKeyedItem(f.agentType, "m3", identityTS, aiagent.Message{Agent: "agent", Text: "message m3"})
+	agent := content.NewKeyedItem(f.agentType, "m3", identityTS, aiagent.Message{Agent: "agent", Text: "message m3"}, nil)
 	_, err = ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, thread.BlockNumber, agent, "host")
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, tx.Commit())
@@ -165,7 +165,7 @@ func TestGeneratedWriteRejection(t *testing.T) {
 	// for the same content type and across types.
 	for name, record := range map[string]content.Record{
 		"same type":  conversationRecord(t, f.conversationType, "m1", "m4"),
-		"other type": content.NewKeyedItem(f.agentType, "m1", identityTS, aiagent.Message{Agent: "agent", Text: "message m1"}),
+		"other type": content.NewKeyedItem(f.agentType, "m1", identityTS, aiagent.Message{Agent: "agent", Text: "message m1"}, nil),
 	} {
 		tx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 		if err != nil {
@@ -179,8 +179,8 @@ func TestGeneratedWriteRejection(t *testing.T) {
 
 	// Revisions keep the content type and standalone keys.
 	for name, record := range map[string]content.Record{
-		"type change":          content.NewKeyedItem(f.markdownType, "m2", identityTS, core.Markdown{Text: "edited"}),
-		"reference key change": content.NewKeyedItem(f.agentType, "m9", identityTS, aiagent.Message{Agent: "agent", Text: "message m9"}),
+		"type change":          content.NewKeyedItem(f.markdownType, "m2", identityTS, core.Markdown{Text: "edited"}, nil),
+		"reference key change": content.NewKeyedItem(f.agentType, "m9", identityTS, aiagent.Message{Agent: "agent", Text: "message m9"}, nil),
 		"sibling collision":    conversationRecord(t, f.conversationType, "m2", "m3"),
 	} {
 		number := convBlock.BlockNumber
@@ -224,9 +224,9 @@ func conversationRecord(t *testing.T, conversationType *slack.ConversationType, 
 	t.Helper()
 	items := make([]content.KeyedRecord, len(keys))
 	for n, key := range keys {
-		items[n] = content.NewKeyedItem(conversationType, key, at(n), slack.Message{Author: "author-" + key, Body: "message " + key})
+		items[n] = content.NewKeyedItem(conversationType, key, at(n), slack.Message{Author: "author-" + key, Body: "message " + key}, nil)
 	}
-	collection, err := conversationType.NewCollection(items)
+	collection, err := conversationType.NewCollection(items, nil)
 	testutil.NoErr(t, err)
 	return collection
 }

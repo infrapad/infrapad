@@ -35,7 +35,7 @@ func TestAlertsMatcherScenario(t *testing.T) {
 		Until:  at("12:00"),
 		Extras: map[string]any{"dashboard": "https://grafana.example/x"},
 	}
-	reloaded := testutil.RoundTripRecord(t, registry, content.NewItem(matcher, at("10:00"), value))
+	reloaded := testutil.RoundTripRecord(t, registry, content.NewItem(matcher, at("10:00"), value, nil))
 	view, err := content.ItemView[prometheus.AlertsMatcher](reloaded)
 	testutil.NoErr(t, err)
 	if !view.ContentValue.Since.Equal(at("09:00")) || !view.ContentValue.Until.Equal(at("12:00")) ||
@@ -45,7 +45,7 @@ func TestAlertsMatcherScenario(t *testing.T) {
 
 	// A zero Until means an open-ended interval and survives the round trip.
 	open := prometheus.AlertsMatcher{LabelsMatchers: value.LabelsMatchers, Since: value.Since}
-	view, err = content.ItemView[prometheus.AlertsMatcher](testutil.RoundTripRecord(t, registry, content.NewItem(matcher, at("10:00"), open)))
+	view, err = content.ItemView[prometheus.AlertsMatcher](testutil.RoundTripRecord(t, registry, content.NewItem(matcher, at("10:00"), open, nil)))
 	testutil.NoErr(t, err)
 	if !view.ContentValue.Until.IsZero() {
 		t.Fatalf("expected an open-ended interval, got %v", view.ContentValue.Until)
@@ -146,7 +146,7 @@ func TestAlertsMatcherQueryResultsLifecycle(t *testing.T) {
 		LabelsMatchers: []map[string][]string{{"alertname": {"HighLatency"}}},
 		Since:          at("10:00"),
 		Extras:         map[string]any{"team": "sre"},
-	})
+	}, nil)
 
 	result := expandMatcher(t, registry, existing, `{"query_results": {
 		"start": "2026-10-25T09:58:00Z", "end": "2026-10-25T10:12:00Z", "step_seconds": 15,
@@ -231,7 +231,7 @@ func TestAlertsMatcherPayloadValidation(t *testing.T) {
 	testutil.NoErr(t, err)
 	matcherType, err := registry.Lookup(prometheus.AlertsMatcherTypeName)
 	testutil.NoErr(t, err)
-	existing := content.NewItem(matcherType, at("10:00"), prometheus.AlertsMatcher{Since: at("10:00")})
+	existing := content.NewItem(matcherType, at("10:00"), prometheus.AlertsMatcher{Since: at("10:00")}, nil)
 
 	wrap := func(series string) string {
 		return `{"query_results": {"start": "2026-10-25T10:00:00Z", "end": "2026-10-25T10:10:00Z", "step_seconds": 15, "series": ` + series + `}}`

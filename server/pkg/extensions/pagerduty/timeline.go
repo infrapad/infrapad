@@ -30,8 +30,8 @@ func (*TimelineType) DecodeJSON(data json.RawMessage) (content.Content, error) {
 	return content.DecodeContent[TimelineEntry](data)
 }
 
-func (t *TimelineType) NewCollection(items []content.KeyedRecord) (content.GroupableRecord, error) {
-	return content.NewCollection[TimelineEntry](t, items)
+func (t *TimelineType) NewCollection(items []content.KeyedRecord, annotations []content.Annotation) (content.GroupableRecord, error) {
+	return content.NewCollection[TimelineEntry](t, items, annotations)
 }
 
 // NoteKey is the generated key of the timeline member emitted for a source
@@ -46,20 +46,36 @@ func LogEntryKey(id string) string { return "pagerduty-log-entry:" + id }
 // entry type, source link, and the multiline body on separate indented
 // lines (following Slack/Conversation).
 func renderTimeline(collection content.GroupableCollection[TimelineEntry]) (string, error) {
+	return timelineMarkdown(collection, false), nil
+}
+
+// timelineMarkdown keeps export and presentation layout together. Presentation
+// adds source metadata without changing the underlying Markdown.
+func timelineMarkdown(collection content.GroupableCollection[TimelineEntry], forPresentation bool) string {
 	var out strings.Builder
 	for _, item := range collection.Items {
+		var member strings.Builder
 		entry := item.ContentValue
-		fmt.Fprintf(&out, "- **%s** · %s · %s · [source](%s)\n",
+		fmt.Fprintf(&member, "- **%s** · %s · %s · [source](%s)\n",
 			entry.Author, item.Timestamp().UTC().Format(timestampFormat), entryLabel(entry), entry.URL)
-		for _, line := range strings.Split(entry.Text, "\n") {
+		text := entry.Text
+		if forPresentation {
+			text = content.Source(content.MemberContentPath(item.Key(), content.FieldSegment("text"))).Inline(text)
+		}
+		for _, line := range strings.Split(text, "\n") {
 			if line != "" {
-				out.WriteString("  ")
-				out.WriteString(line)
+				member.WriteString("  ")
+				member.WriteString(line)
 			}
-			out.WriteString("\n")
+			member.WriteString("\n")
+		}
+		if forPresentation {
+			out.WriteString(content.Source(content.MemberPath(item.Key())).Inline(member.String()))
+		} else {
+			out.WriteString(member.String())
 		}
 	}
-	return out.String(), nil
+	return out.String()
 }
 
 // entryLabel is the displayed type of a timeline entry: "note", or the
@@ -75,15 +91,13 @@ func entryLabel(entry TimelineEntry) string {
 	}
 }
 
+// Present maps keyed timeline members and their texts.
 func (*TimelineType) Present(record content.Record) (content.Presentation, error) {
 	collection, err := content.CollectionView[TimelineEntry](record)
 	if err != nil {
 		return content.Presentation{}, err
 	}
-	markdown, err := renderTimeline(collection)
-	if err != nil {
-		return content.Presentation{}, err
-	}
+	markdown := timelineMarkdown(collection, true)
 	card := content.Card{
 		Title:    "PagerDuty timeline",
 		Markdown: markdown,

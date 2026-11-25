@@ -59,7 +59,8 @@ func TestSubmitBlockPayloadRejections(t *testing.T) {
 
 // TestSubmitBlockPayloadDownstreamPath checks that reference keys locate
 // a downstream failure regardless of cached state. Known block numbers
-// supplement keys, and slashes within keys remain unambiguous.
+// supplement keys. (Identity keys cannot contain slashes; see
+// content.IdentityKeyPattern.)
 func TestSubmitBlockPayloadDownstreamPath(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -78,7 +79,7 @@ func TestSubmitBlockPayloadDownstreamPath(t *testing.T) {
 		}
 		before := len(f.store.blocks[doc.Uid])
 		_, err := f.ctrl.SubmitBlockPayload(ctx, doc.Uid, root.BlockNumber,
-			[]byte(`{"children":[{"name":"a","payload":{"children":[{"name":"b/c","payload":{"bogus":1}}]}}]}`), "")
+			[]byte(`{"children":[{"name":"a","payload":{"children":[{"name":"b.c","payload":{"bogus":1}}]}}]}`), "")
 		var submission *controller.SubmissionError
 		if !errors.As(err, &submission) || submission.Reason != controller.ReasonInvalidOutput {
 			t.Fatalf("expected %s, got %v", controller.ReasonInvalidOutput, err)
@@ -86,12 +87,12 @@ func TestSubmitBlockPayloadDownstreamPath(t *testing.T) {
 		want := []controller.ExpansionPathStep{
 			{BlockNumber: root.BlockNumber},
 			{ReferenceKey: "a", BlockNumber: childNumber},
-			{ReferenceKey: "b/c"},
+			{ReferenceKey: "b.c"},
 		}
 		if !reflect.DeepEqual(submission.ExpansionPath, want) {
 			t.Fatalf("cached=%t: expected expansion path %v, got %v", cached, want, submission.ExpansionPath)
 		}
-		if path := submission.Path(); path != fmt.Sprintf("%d/a/b%%2Fc", root.BlockNumber) {
+		if path := submission.Path(); path != fmt.Sprintf("%d/a/b.c", root.BlockNumber) {
 			t.Fatalf("cached=%t: unexpected rendered path %q", cached, path)
 		}
 		if got := len(f.store.blocks[doc.Uid]); got != before {

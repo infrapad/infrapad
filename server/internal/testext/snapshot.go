@@ -132,7 +132,7 @@ func (t *SnapshotType) Expand(ctx context.Context, existing content.Record, payl
 	at := time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC)
 	for n, child := range p.Children {
 		result.Blocks = append(result.Blocks, content.EmittedBlock{
-			Record:           content.NewKeyedItem(t, child.Key, at.Add(time.Duration(n)*time.Minute), Snapshot{Name: child.Name, Data: child.Data}),
+			Record:           content.NewKeyedItem(t, child.Key, at.Add(time.Duration(n)*time.Minute), Snapshot{Name: child.Name, Data: child.Data}, nil),
 			ExpansionPayload: json.RawMessage(`{}`),
 		})
 	}

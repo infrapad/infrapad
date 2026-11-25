@@ -47,8 +47,8 @@ func (*note) UpdateMarkdown(existing Record, body string) (Record, error) {
 func (l *line) Name() string                                   { return l.name }
 func (*line) ContentSchema() Schema                            { return Schema{[]byte(testCUE), "#Text"} }
 func (*line) DecodeJSON(data json.RawMessage) (Content, error) { return DecodeContent[text](data) }
-func (l *line) NewCollection(items []KeyedRecord) (GroupableRecord, error) {
-	return NewCollection[text](l, items)
+func (l *line) NewCollection(items []KeyedRecord, annotations []Annotation) (GroupableRecord, error) {
+	return NewCollection[text](l, items, annotations)
 }
 
 func (*ref) Name() string                                     { return "Test/Ref" }
@@ -100,7 +100,9 @@ func (b *badSchema) ContentSchema() Schema { return b.schema }
 
 type groupingRef struct{ *ref }
 
-func (*groupingRef) NewCollection([]KeyedRecord) (GroupableRecord, error) { return nil, nil }
+func (*groupingRef) NewCollection([]KeyedRecord, []Annotation) (GroupableRecord, error) {
+	return nil, nil
+}
 
 func TestCodecAndCollections(t *testing.T) {
 	n, l, r := newTypes()
@@ -108,7 +110,7 @@ func TestCodecAndCollections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.NewCollection(nil); err == nil {
+	if _, err := l.NewCollection(nil, nil); err == nil {
 		t.Error("empty collection accepted")
 	}
 	for name, data := range map[string]string{
@@ -123,12 +125,13 @@ func TestCodecAndCollections(t *testing.T) {
 	if _, err := registry.DecodeRecord(l.Name(), json.RawMessage(`{"items":[]}`)); err == nil {
 		t.Error("empty stored collection decoded")
 	}
-	if _, err := EncodeRecord(NewKeyedItem(l, "a", ts, text{"x"})); err == nil {
+	if _, err := EncodeRecord(NewKeyedItem(l, "a", ts, text{"x"}, nil)); err == nil {
 		t.Error("groupable type encoded as a standalone item")
 	}
 
 	// Markdown updates replace content only, keeping metadata and the old record.
-	original := NewKeyedItem(n, "k", ts, text{"before"})
+	annotations := []Annotation{{ID: "a1", Action: ActionHighlight}}
+	original := NewKeyedItem(n, "k", ts, text{"before"}, annotations)
 	updated, err := n.UpdateMarkdown(original, "after")
 	if err != nil {
 		t.Fatal(err)
@@ -137,8 +140,24 @@ func TestCodecAndCollections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.Key() != "k" || !view.Timestamp().Equal(ts) || view.ContentValue.Text != "after" || original.ContentValue.Text != "before" {
+	if view.Key() != "k" || !view.Timestamp().Equal(ts) || view.ContentValue.Text != "after" || original.ContentValue.Text != "before" || !slices.Equal(view.Annotations(), annotations) {
 		t.Fatalf("unexpected update: %#v (original %#v)", view, original)
+	}
+
+	// An opaque item takes ItemView's conversion path; its annotations are
+	// supplied to the constructor, just as when copying or decoding records.
+	standalone := NewItem[Content](n, ts, text{"standalone"}, annotations)
+	standaloneView, err := ItemView[text](standalone)
+	if err != nil || !slices.Equal(standaloneView.Annotations(), annotations) {
+		t.Fatalf("annotations lost in typed view: %#v (%v)", standaloneView, err)
+	}
+	data, err := EncodeRecord(standalone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := registry.DecodeRecord(n.Name(), data)
+	if err != nil || !slices.Equal(decoded.Annotations(), annotations) {
+		t.Fatalf("annotations lost decoding standalone: %#v (%v)", decoded, err)
 	}
 }
 
@@ -151,23 +170,23 @@ func TestValidateExpansionIdentities(t *testing.T) {
 	collection := func(keys ...string) KeyedRecord {
 		var items []KeyedRecord
 		for _, key := range keys {
-			items = append(items, NewKeyedItem(l, key, ts, text{key}))
+			items = append(items, NewKeyedItem(l, key, ts, text{key}, nil))
 		}
-		c, err := l.NewCollection(items)
+		c, err := l.NewCollection(items, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return c
 	}
-	primary := NewKeyedItem(r, "primary", ts, text{"ref"})
+	primary := NewKeyedItem(r, "primary", ts, text{"ref"}, nil)
 	cases := map[string]ExpansionResult{
 		"duplicate key":    {Record: primary, Blocks: []EmittedBlock{{Record: collection("a")}, {Record: collection("b", "a")}}},
-		"empty key":        {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(n, "", ts, text{})}}},
-		"missing ts":       {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(n, "a", time.Time{}, text{})}}},
-		"changed key":      {Record: NewKeyedItem(r, "other", ts, text{"ref"})},
-		"unregistered":     {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(&note{}, "a", ts, text{})}}},
-		"ungrouped":        {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(l, "a", ts, text{})}}},
-		"payload to plain": {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(n, "a", ts, text{}), ExpansionPayload: json.RawMessage(`{}`)}}},
+		"empty key":        {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(n, "", ts, text{}, nil)}}},
+		"missing ts":       {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(n, "a", time.Time{}, text{}, nil)}}},
+		"changed key":      {Record: NewKeyedItem(r, "other", ts, text{"ref"}, nil)},
+		"unregistered":     {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(&note{}, "a", ts, text{}, nil)}}},
+		"ungrouped":        {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(l, "a", ts, text{}, nil)}}},
+		"payload to plain": {Record: primary, Blocks: []EmittedBlock{{Record: NewKeyedItem(n, "a", ts, text{}, nil), ExpansionPayload: json.RawMessage(`{}`)}}},
 	}
 	for name, result := range cases {
 		err := registry.ValidateExpansion(primary, result)
@@ -178,7 +197,7 @@ func TestValidateExpansionIdentities(t *testing.T) {
 	}
 	valid := ExpansionResult{Record: primary, Blocks: []EmittedBlock{
 		{Record: collection("a", "b")},
-		{Record: NewKeyedItem(r, "nested", ts, text{}), ExpansionPayload: json.RawMessage(`{"texts":[]}`)},
+		{Record: NewKeyedItem(r, "nested", ts, text{}, nil), ExpansionPayload: json.RawMessage(`{"texts":[]}`)},
 	}}
 	if err := registry.ValidateExpansion(primary, valid); err != nil || len(valid.Members()) != 3 {
 		t.Fatalf("valid expansion: %v, %d members", err, len(valid.Members()))
@@ -191,11 +210,11 @@ func TestRuntimeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	primary := NewKeyedItem(r, "primary", ts, text{"ref"})
+	primary := NewKeyedItem(r, "primary", ts, text{"ref"}, nil)
 	invalidMembers, err := NewCollection[map[string]any](l, []KeyedRecord{
-		NewKeyedItem(l, "a", ts, map[string]any{"text": "ok"}),
-		NewKeyedItem(l, "b", ts, map[string]any{"text": 1}),
-	})
+		NewKeyedItem(l, "a", ts, map[string]any{"text": "ok"}, nil),
+		NewKeyedItem(l, "b", ts, map[string]any{"text": 1}, nil),
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +240,7 @@ func TestRuntimeValidation(t *testing.T) {
 			want: want{StagePayload, "", "texts.1"},
 		},
 		"returned primary": {
-			err:  registry.ValidateExpansion(primary, ExpansionResult{Record: NewKeyedItem(r, "primary", ts, map[string]any{"text": "x", "url": "y"})}),
+			err:  registry.ValidateExpansion(primary, ExpansionResult{Record: NewKeyedItem(r, "primary", ts, map[string]any{"text": "x", "url": "y"}, nil)}),
 			want: want{StageContent, "", "url"},
 		},
 		"grouped member": {
@@ -264,13 +283,13 @@ func TestNestedExpansionLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalid, err := NewCollection[map[string]any](l, []KeyedRecord{
-		NewKeyedItem(l, "a", ts, map[string]any{"text": "ok"}),
-		NewKeyedItem(l, "b", ts, map[string]any{"text": 1}),
-	})
+		NewKeyedItem(l, "a", ts, map[string]any{"text": "ok"}, nil),
+		NewKeyedItem(l, "b", ts, map[string]any{"text": 1}, nil),
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nested := NewKeyedItem(r, "nested", ts, text{"nested"})
+	nested := NewKeyedItem(r, "nested", ts, text{"nested"}, nil)
 	downstream := registry.ValidateExpansion(nested, ExpansionResult{Record: nested, Blocks: []EmittedBlock{{Record: invalid}}})
 	err = locateError(fmt.Errorf("cascade: %w", downstream), atBlock(1))
 

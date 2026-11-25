@@ -24,7 +24,8 @@ func TestMarkdownScenario(t *testing.T) {
 	record := content.NewItem(markdown, at("10:00"), core.Markdown{
 		Text:   text,
 		Extras: map[string]any{"origin": map[string]any{"tool": "cli"}},
-	})
+	}, nil)
+
 	reloaded := testutil.RoundTripRecord(t, registry, record)
 
 	// Rendering returns the text unchanged, without host framing.
@@ -39,7 +40,8 @@ func TestMarkdownScenario(t *testing.T) {
 	keyed := content.NewKeyedItem(markdown, "summary-1", at("10:05"), core.Markdown{
 		Text:   "old body",
 		Extras: map[string]any{"origin": "agent"},
-	})
+	}, nil)
+
 	updated, err := markdown.(content.MarkdownUpdater).UpdateMarkdown(testutil.RoundTripRecord(t, registry, keyed), text)
 	testutil.NoErr(t, err)
 	view, err := content.KeyedItemView[core.Markdown](updated)

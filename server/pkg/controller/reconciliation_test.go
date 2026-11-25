@@ -112,7 +112,7 @@ func TestPayloadReconciliationLifecycle(t *testing.T) {
 	tx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	nested, err := ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, 4,
-		content.NewKeyedItem(f.markdownType, "note", messageTime(3, 20), core.Markdown{Text: "note"}), "host")
+		content.NewKeyedItem(f.markdownType, "note", messageTime(3, 20), core.Markdown{Text: "note"}, nil), "host")
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, tx.Commit())
 

@@ -129,7 +129,7 @@ func (t *ThreadType) Expand(ctx context.Context, existing content.Record, payloa
 					Text:   messageMarkdown(body, attachments),
 					URL:    permalink,
 					Extras: extras,
-				}),
+				}, nil),
 			})
 			continue
 		}
@@ -139,10 +139,10 @@ func (t *ThreadType) Expand(ctx context.Context, existing content.Record, payloa
 			Attachments: attachments,
 			URL:         permalink,
 			Extras:      extras,
-		}))
+		}, nil))
 	}
 	if len(conversation) > 0 {
-		collection, err := t.conversationType.NewCollection(conversation)
+		collection, err := t.conversationType.NewCollection(conversation, nil)
 		if err != nil {
 			return content.ExpansionResult{}, err
 		}

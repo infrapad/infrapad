@@ -111,7 +111,7 @@ func (c *Controller) buildRecord(blockType string, inner json.RawMessage, ts tim
 	if err != nil {
 		return nil, err
 	}
-	record := content.NewItem(ct, ts, value)
+	record := content.NewItem(ct, ts, value, nil)
 	if err := c.registry.ValidateRecord(record); err != nil {
 		return nil, err
 	}

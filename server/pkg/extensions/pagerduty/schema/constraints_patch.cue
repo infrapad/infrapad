@@ -29,5 +29,9 @@ _nonblank: string & =~"\\S"
 }
 
 #SourceAlert: id: _nonblank
-#SourceNote: id:  _nonblank
-#SourceLogEntry: id: _nonblank
+// _identityKey is the shared identity-key alphabet (content.IdentityKeyPattern);
+// note and log-entry IDs are embedded in generated member keys.
+_identityKey: string & =~"^[A-Za-z0-9._:-]+$"
+
+#SourceNote: id:     _nonblank & _identityKey
+#SourceLogEntry: id: _nonblank & _identityKey

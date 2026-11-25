@@ -54,17 +54,17 @@ func TestGeneratedIdentityPersistenceRoundTrip(t *testing.T) {
 	// Desired direct output of the thread: a conversation of three
 	// messages and one keyed standalone agent reference.
 	message := func(id, author string, minute int) content.KeyedRecord {
-		return content.NewKeyedItem(conversationType, slack.MessageKey(id), identityAt(minute), slack.Message{Author: author, Body: "message " + id})
+		return content.NewKeyedItem(conversationType, slack.MessageKey(id), identityAt(minute), slack.Message{Author: author, Body: "message " + id}, nil)
 	}
 	conversation, err := conversationType.NewCollection([]content.KeyedRecord{
 		message("1", "Alice", 0), message("2", "Bob", 1), message("4", "Alice", 3),
-	})
+	}, nil)
 	testutil.NoErr(t, err)
 	agentRecord := content.NewKeyedItem(agentType, slack.MessageKey("3"), identityAt(2), aiagent.Message{
 		Agent:  "investigation-agent",
 		Text:   "Node unhealthy.",
 		Extras: map[string]any{"slack_message_id": "3"},
-	})
+	}, nil)
 
 	tx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
@@ -126,7 +126,7 @@ func TestGeneratedIdentityPersistenceRoundTrip(t *testing.T) {
 	// Matching nominates the conversation block through its earliest
 	// surviving member after the first member is dropped from the desired
 	// output.
-	revised, err := conversationType.NewCollection([]content.KeyedRecord{message("2", "Bob", 1), message("4", "Alice", 3)})
+	revised, err := conversationType.NewCollection([]content.KeyedRecord{message("2", "Bob", 1), message("4", "Alice", 3)}, nil)
 	testutil.NoErr(t, err)
 	// The caller scopes the input to this parent's latest direct children.
 	children := []model.Block{gotConversation, gotAgent}
@@ -174,7 +174,7 @@ func TestGeneratedIdentityPersistenceRoundTrip(t *testing.T) {
 	failTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	if _, err := ctrl.AppendGeneratedRevisionTx(ctx, failTx, doc.Uid, agentBlock.BlockNumber,
-		content.NewKeyedItem(agentType, slack.MessageKey("other"), identityAt(2), aiagent.Message{Agent: "a", Text: "b"}), "host"); err == nil || !controller.IsInvalidInput(err) {
+		content.NewKeyedItem(agentType, slack.MessageKey("other"), identityAt(2), aiagent.Message{Agent: "a", Text: "b"}, nil), "host"); err == nil || !controller.IsInvalidInput(err) {
 		t.Fatalf("expected invalid input for a reference key change, got: %v", err)
 	}
 	failTx.Rollback()

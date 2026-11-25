@@ -86,7 +86,7 @@ func TestThreadPayloadScenario(t *testing.T) {
 
 	thread, err := registry.Lookup(slack.ThreadTypeName)
 	testutil.NoErr(t, err)
-	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL})
+	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 	reloadedRoot := testutil.RoundTripRecord(t, registry, root)
 	if reloadedRoot.ContentType() != thread || !reloadedRoot.Timestamp().Equal(root.Timestamp()) {
 		t.Fatalf("root metadata not restored: %#v", reloadedRoot)
@@ -178,7 +178,7 @@ func TestThreadPayloadScenario(t *testing.T) {
 	// Regroup the first conversation from stored constituents without the
 	// original payload: dropping the first member moves the anchor.
 	conversation := blocks[0].(content.GroupableRecord)
-	rest, err := conversation.ContentType().(content.GroupableContentType).NewCollection(conversation.KeyedItems()[1:])
+	rest, err := conversation.ContentType().(content.GroupableContentType).NewCollection(conversation.KeyedItems()[1:], conversation.Annotations())
 	testutil.NoErr(t, err)
 	if conversation.Key() != slack.MessageKey("1788873542.372739") ||
 		rest.Key() != slack.MessageKey("1788873600.000100") ||
@@ -190,6 +190,8 @@ func TestThreadPayloadScenario(t *testing.T) {
 	}
 
 	presentation, err := conversation.ContentType().(content.Presenter).Present(conversation)
+	testutil.NoErr(t, err)
+	presentation, err = presentation.WithoutSources()
 	testutil.NoErr(t, err)
 	if len(presentation.Cards) != 1 || len(presentation.Cards[0].Fields) != 0 {
 		t.Fatalf("unexpected presentation: %#v", presentation)
@@ -210,7 +212,7 @@ func TestThreadPayloadScenario(t *testing.T) {
 	}
 
 	// A generated (keyed) thread reference keeps its key through expansion.
-	generated := content.NewKeyedItem(thread, "investigation-thread", at("10:00"), slack.ThreadReference{URL: threadURL})
+	generated := content.NewKeyedItem(thread, "investigation-thread", at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 	if _, err := expand(registry, testutil.RoundTripRecord(t, registry, generated), payload); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +222,7 @@ func TestThreadPayloadScenario(t *testing.T) {
 	testutil.NoErr(t, err)
 	thread, err = unwired.Lookup(slack.ThreadTypeName)
 	testutil.NoErr(t, err)
-	root = content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL})
+	root = content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 	if _, err := expand(unwired, root, payload); err == nil {
 		t.Fatal("expected an unregistered emitted type instance to be rejected")
 	}
@@ -233,11 +235,12 @@ func TestConversationMessageLineBreaks(t *testing.T) {
 	collection, err := conversation.NewCollection([]content.KeyedRecord{
 		content.NewKeyedItem(conversation, "first", at("10:00"), slack.Message{
 			Author: "Alice", Body: "First line\nSecond line", URL: threadURL,
-		}),
+		}, nil),
+
 		content.NewKeyedItem(conversation, "second", at("10:01"), slack.Message{
 			Author: "Bob", Body: "Reply without a source link",
-		}),
-	})
+		}, nil),
+	}, nil)
 	testutil.NoErr(t, err)
 	want := "- **Alice** · 2026-10-25 10:00:00 UTC · [source](" + threadURL + ")  \n" +
 		"  First line\n  Second line\n" +
@@ -249,6 +252,8 @@ func TestConversationMessageLineBreaks(t *testing.T) {
 		t.Fatalf("conversation markdown: got %q, want %q", markdown, want)
 	}
 	presentation, err := conversation.Present(collection)
+	testutil.NoErr(t, err)
+	presentation, err = presentation.WithoutSources()
 	testutil.NoErr(t, err)
 	if len(presentation.Cards) != 1 || presentation.Cards[0].Markdown != want {
 		t.Fatalf("unexpected presentation: %#v", presentation)
@@ -266,7 +271,7 @@ func TestThreadPayloadEdges(t *testing.T) {
 	thread, err := registry.Lookup(slack.ThreadTypeName)
 	testutil.NoErr(t, err)
 	threadType := slack.ContentTypes(agent)[0].(*slack.ThreadType)
-	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL})
+	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 	makePayload := func(messages ...slack.SourceMessage) json.RawMessage {
 		payload, err := json.Marshal(slack.Payload{Messages: messages})
 		testutil.NoErr(t, err)
@@ -302,7 +307,7 @@ func TestThreadPayloadEdges(t *testing.T) {
 		`{"timestamp":"2026-10-25T10:00:00Z","content":{"url":"https://workspace.example.test/x"}}`))
 	expectField(t, err, content.StageContent, "url")
 	_, err = threadType.Expand(context.Background(),
-		content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: "https://workspace.example.test/x"}),
+		content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: "https://workspace.example.test/x"}, nil),
 		makePayload())
 	expectField(t, err, content.StageContent, "url")
 
@@ -333,7 +338,7 @@ func TestThreadValidation(t *testing.T) {
 	testutil.NoErr(t, err)
 	thread, err := registry.Lookup(slack.ThreadTypeName)
 	testutil.NoErr(t, err)
-	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL})
+	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 
 	// Nested unknown payload fields are rejected before invocation.
 	payload := json.RawMessage(`{"messages":[{"ts":"1788873542.000000","text":"b","channel":"C1"}]}`)
@@ -352,7 +357,7 @@ func TestThreadValidation(t *testing.T) {
 	// Cross-extension output with the wrong inner value is rejected with
 	// its emitted location.
 	result := content.ExpansionResult{Record: root, Blocks: []content.EmittedBlock{
-		{Record: content.NewKeyedItem(agent, "k", at("10:00"), slack.Message{Author: "a", Body: "b"})},
+		{Record: content.NewKeyedItem(agent, "k", at("10:00"), slack.Message{Author: "a", Body: "b"}, nil)},
 	}}
 	err = registry.ValidateExpansion(root, result)
 	validation := expectField(t, err, content.StageContent, "")
@@ -384,7 +389,7 @@ func TestThreadTimestamp(t *testing.T) {
 	// The minimum wins regardless of array order, including the mapped
 	// agent message, with microsecond precision; type, key, and content
 	// are kept and the input is not mutated.
-	existing := content.NewKeyedItem(thread, "investigation-thread", at("10:00"), slack.ThreadReference{URL: threadURL})
+	existing := content.NewKeyedItem(thread, "investigation-thread", at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 	got := primary(existing, `{"agents":{"U3":"a"},"messages":[
 		{"ts":"1788873600.000100","user":"U1","text":"reply"},
 		{"ts":"1788873542.372739","user":"U3","text":"parent"}]}`)
@@ -478,7 +483,7 @@ func group(t *testing.T, members []content.KeyedRecord) []content.KeyedRecord {
 	var blocks []content.KeyedRecord
 	for _, items := range groups {
 		if groupable, ok := items[0].ContentType().(content.GroupableContentType); ok {
-			collection, err := groupable.NewCollection(items)
+			collection, err := groupable.NewCollection(items, nil)
 			testutil.NoErr(t, err)
 			blocks = append(blocks, collection)
 			continue

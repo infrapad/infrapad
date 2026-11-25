@@ -91,6 +91,10 @@ func renderBlock(b model.Block) (string, *structpb.Struct, error) {
 		return markdown, nil, nil
 	}
 	presentation, err := presenter.Present(b.Record)
+	if err == nil {
+		// Temporary compatibility until the UI renders source mappings.
+		presentation, err = presentation.WithoutSources()
+	}
 	var presentationStruct *structpb.Struct
 	if err == nil && len(presentation.Cards) > 0 {
 		// The backend/frontend own the JSON contract; transport passes it

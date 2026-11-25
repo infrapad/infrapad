@@ -123,7 +123,7 @@ func TestLogsSeverity(t *testing.T) {
 	ct, err := registry.Lookup(loki.LogsTypeName)
 	testutil.NoErr(t, err)
 	logs := loki.Logs{Query: query, QueryResults: &loki.LogsResults{Streams: []loki.Stream{{Labels: map[string]string{}, Entries: []loki.Entry{{Timestamp: "1794567686759710823", Severity: "WARNING"}}}}}}
-	expectField(t, registry.ValidateRecord(content.NewItem(ct, time.Now(), logs)), "query_results.streams.0.entries.0.severity")
+	expectField(t, registry.ValidateRecord(content.NewItem(ct, time.Now(), logs, nil)), "query_results.streams.0.entries.0.severity")
 }
 
 // TestLogsMessages checks message/fields derivation at the JSON boundary
@@ -311,7 +311,7 @@ func validate(registry *content.Registry, inner string) (content.Record, error) 
 	if err != nil {
 		return nil, err
 	}
-	record := content.NewItem(ct, time.Date(2026, 11, 13, 11, 0, 0, 0, time.UTC), value)
+	record := content.NewItem(ct, time.Date(2026, 11, 13, 11, 0, 0, 0, time.UTC), value, nil)
 	return record, registry.ValidateRecord(record)
 }
 

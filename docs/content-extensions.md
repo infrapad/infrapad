@@ -41,14 +41,25 @@ The host (the server) owns the **record** around the content:
   blocks default to their creation time; types implementing
   `content.EventTimestamper` derive them from content.
 - Generated keys, which are stable identities scoped to the generating
-  parent, and the membership of grouped blocks.
+  parent, and the membership of grouped blocks. Keys use the shared
+  identity-key alphabet `[A-Za-z0-9._:-]+` (`content.IdentityKeyPattern`),
+  also required for extension-owned identity keys such as Slack attachment
+  keys, so keys embed verbatim in source paths.
+- Annotations (highlight/hide), stored in the record envelopes beside the
+  content, never inside it (see [Annotations](#annotations-and-source-aware-presentation)).
 - Validation, reconciliation of generated output, ownership rules (generated
   blocks can't be edited directly), Markdown framing, and API transport.
 
 Extensions never see or produce the stored record envelope. They work with
 `content.Record` values through the helpers in `server/pkg/content/codec.go`
 (`ItemView`, `CollectionView`, `WithContent`, `NewItem`, `NewKeyedItem`,
-`NewCollection`).
+`NewCollection`). `NewItem(ct, ts, value, annotations)`,
+`NewKeyedItem(ct, key, ts, value, annotations)`, and
+`NewCollection(ct, members, annotations)` take envelope annotations explicitly:
+pass `nil` for new records, or the existing annotations when copying a record.
+`GroupableContentType.NewCollection(members, annotations)` follows the same
+convention; member annotations are preserved from the supplied members,
+independently of collection-envelope annotations.
 
 ## The `ContentType` contract
 
@@ -215,6 +226,34 @@ shows them. Types without `Presenter` are shown through their sanitized
 Markdown body. If presentation fails, the UI also falls back to the Markdown
 body.
 
+### Annotations and source-aware presentation
+
+Annotations are host-owned shared document state (`server/pkg/content/annotation.go`).
+Collection envelopes carry whole-block annotations, members carry their
+member/source annotations, and standalone records carry both. A segment has
+a logical `id` (shared by all its segments), an `action` (`highlight` or
+`hide`), and a target relative to its envelope: the whole envelope (no
+`path`), a whole source (`path` such as `/content/attachments/@url:…`), or
+a `range` of a source string (half-open UTF-8 byte offsets plus a
+`sha256:` fingerprint of the complete string). Paths are key-aware: `/`
+separates fields and `@key` selects array members by their `key`; array
+positions are never used.
+
+To make text annotatable, wrap mapped text inside the existing `Present`
+implementation in `<infrapad-source path="…">` elements with record-rooted
+paths (`content.Source(path).Inline(text)`, also for multiline Markdown).
+There is one presentation interface and generation path. Extract markers
+before Markdown parsing with `content.ParseSourceMarkup`; it recovers exact
+leaf source strings by removing enclosing list indentation from continuation
+lines, while preserving the layout in marker-free Markdown. Wrap whole members around
+their header and fields to enable whole-item actions, and use
+`content.AtomicSource` for units that are annotatable only as a whole
+(Slack attachments shown by their link). Unmapped text (headings, generated
+labels) isn't annotatable. Check the mapping in tests with
+`testutil.SourceSpans`. Until the UI supports mappings, the transport calls
+`Presentation.WithoutSources()` to strip metadata from that same presentation;
+remove this temporary adapter when enabling marker-aware rendering.
+
 ### Expansion: generated output
 
 Some content types are **references** to external content, such as a
@@ -242,7 +281,7 @@ Expand(ctx, existing Record, payload json.RawMessage) (ExpansionResult, error)
   identical submissions. An explicit empty result removes all generated
   output.
 - **Stable keys.** Every emitted record is keyed
-  (`content.NewKeyedItem(ct, key, ts, value)`). Derive keys from source
+  (`content.NewKeyedItem(ct, key, ts, value, nil)`). Derive keys from source
   identities, for example `slack.MessageKey(ts)`. Keys must be unique within
   the generating parent.
 - **Event timestamps.** Use the source event time. The host orders all

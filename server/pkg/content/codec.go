@@ -57,7 +57,7 @@ func ItemView[T any](record Record) (Item[T], error) {
 	if err != nil {
 		return Item[T]{}, err
 	}
-	return *NewItem(record.ContentType(), record.Timestamp(), value), nil
+	return *NewItem(record.ContentType(), record.Timestamp(), value, record.Annotations()), nil
 }
 
 // KeyedItemView returns a typed view of a keyed individual record.
@@ -82,7 +82,7 @@ func CollectionView[T any](record Record) (GroupableCollection[T], error) {
 	if !ok {
 		return GroupableCollection[T]{}, fmt.Errorf("expected a collection record, got %T", record)
 	}
-	typed, err := NewCollection[T](record.ContentType(), collection.KeyedItems())
+	typed, err := NewCollection[T](record.ContentType(), collection.KeyedItems(), record.Annotations())
 	if err != nil {
 		return GroupableCollection[T]{}, err
 	}
@@ -90,29 +90,32 @@ func CollectionView[T any](record Record) (GroupableCollection[T], error) {
 }
 
 // WithContent returns a new individual record replacing the inner value while
-// preserving type association, timestamp, and key. existing is not modified.
+// preserving type association, timestamp, key, and annotations (partial
+// ranges of changed source strings become outdated and inactive).
+// existing is not modified.
 func WithContent[T any](existing Record, value T) (Record, error) {
 	if _, ok := existing.(ItemRecord); !ok {
 		return nil, fmt.Errorf("cannot replace individual content on %T", existing)
 	}
-	if keyed, ok := existing.(KeyedRecord); ok {
-		return NewKeyedItem(existing.ContentType(), keyed.Key(), existing.Timestamp(), value), nil
-	}
-	return NewItem(existing.ContentType(), existing.Timestamp(), value), nil
+	return newItemLike(existing, existing.Timestamp(), value), nil
 }
 
 // WithTimestamp returns a new individual record with the event timestamp
-// replaced while preserving type association, inner value, and key.
-// existing is not modified.
+// replaced while preserving type association, inner value, key, and
+// annotations. existing is not modified.
 func WithTimestamp(existing Record, ts time.Time) (Record, error) {
 	item, ok := existing.(ItemRecord)
 	if !ok {
 		return nil, fmt.Errorf("cannot replace the timestamp of %T", existing)
 	}
+	return newItemLike(existing, ts, item.Content()), nil
+}
+
+func newItemLike[T any](existing Record, ts time.Time, value T) Record {
 	if keyed, ok := existing.(KeyedRecord); ok {
-		return NewKeyedItem(existing.ContentType(), keyed.Key(), ts, item.Content()), nil
+		return NewKeyedItem(existing.ContentType(), keyed.Key(), ts, value, existing.Annotations())
 	}
-	return NewItem(existing.ContentType(), ts, item.Content()), nil
+	return NewItem(existing.ContentType(), ts, value, existing.Annotations())
 }
 
 // ---------------------------------------------------------------------------
@@ -124,7 +127,8 @@ func WithTimestamp(existing Record, ts time.Time) (Record, error) {
 
 // checkShape validates host-owned record shape and metadata, independently
 // of CUE validation of inner content: a registered-looking type association,
-// non-zero timestamps, non-empty unique keys, and a shape matching the type's
+// non-zero timestamps, unique identity keys (IdentityKeyPattern),
+// well-formed annotations (checkAnnotations), and a shape matching the type's
 // grouping capability (groupable types are always non-empty collections).
 // Failures are record-stage *ValidationError values.
 func checkShape(record Record) error {
@@ -157,7 +161,7 @@ func checkShape(record Record) error {
 			}
 			seen[item.Key()] = true
 		}
-		return nil
+		return checkAnnotations(ct, record.Annotations(), true)
 	}
 	if _, isCollection := record.(GroupableRecord); isCollection {
 		return recordError(ct, "non-groupable type cannot be stored as a collection")
@@ -172,10 +176,13 @@ func checkItem(ct ContentType, record Record) error {
 	if record.Timestamp().IsZero() {
 		return recordError(ct, "record requires a timestamp")
 	}
-	if keyed, ok := record.(KeyedRecord); ok && keyed.Key() == "" {
-		return recordError(ct, "keyed record requires a non-empty key")
+	if keyed, ok := record.(KeyedRecord); ok && !ValidIdentityKey(keyed.Key()) {
+		if keyed.Key() == "" {
+			return recordError(ct, "keyed record requires a non-empty key")
+		}
+		return recordError(ct, "key %q must match %s", keyed.Key(), IdentityKeyPattern)
 	}
-	return nil
+	return checkAnnotations(ct, record.Annotations(), false)
 }
 
 // EncodeRecord serializes a host record after checking its shape.
@@ -190,11 +197,13 @@ func EncodeRecord(record Record) (json.RawMessage, error) {
 type wireItem struct {
 	TimestampValue time.Time       `json:"timestamp"`
 	ContentValue   json.RawMessage `json:"content"`
+	Annotations    []Annotation    `json:"annotations,omitempty"`
 	KeyValue       *string         `json:"key,omitempty"`
 }
 
 type wireCollection struct {
-	Items []wireItem `json:"items"`
+	Items       []wireItem   `json:"items"`
+	Annotations []Annotation `json:"annotations,omitempty"`
 }
 
 // DecodeRecord restores a host record of the named registered type,
@@ -226,7 +235,7 @@ func (r *Registry) DecodeRecord(name string, data json.RawMessage) (Record, erro
 			}
 			items = append(items, item.(KeyedRecord))
 		}
-		if record, err = groupable.NewCollection(items); err != nil {
+		if record, err = groupable.NewCollection(items, wire.Annotations); err != nil {
 			return nil, err
 		}
 	} else {
@@ -253,9 +262,9 @@ func (r *Registry) decodeItem(ct ContentType, wire wireItem) (Record, error) {
 		return nil, err
 	}
 	if wire.KeyValue != nil {
-		return NewKeyedItem(ct, *wire.KeyValue, wire.TimestampValue, value), nil
+		return NewKeyedItem(ct, *wire.KeyValue, wire.TimestampValue, value, wire.Annotations), nil
 	}
-	return NewItem(ct, wire.TimestampValue, value), nil
+	return NewItem(ct, wire.TimestampValue, value, wire.Annotations), nil
 }
 
 // RecordInput is the writable part of a public record envelope submitted
@@ -272,17 +281,18 @@ type RecordInput struct {
 // wireRecordInput mirrors the standalone record envelope; key and items
 // are recognized only to reject them explicitly.
 type wireRecordInput struct {
-	Timestamp *time.Time      `json:"timestamp,omitempty"`
-	Content   json.RawMessage `json:"content,omitempty"`
-	Key       *string         `json:"key,omitempty"`
-	Items     json.RawMessage `json:"items,omitempty"`
+	Timestamp   *time.Time      `json:"timestamp,omitempty"`
+	Content     json.RawMessage `json:"content,omitempty"`
+	Key         *string         `json:"key,omitempty"`
+	Items       json.RawMessage `json:"items,omitempty"`
+	Annotations json.RawMessage `json:"annotations,omitempty"`
 }
 
 // DecodeRecordInput decodes a public record envelope submitted through
 // ordinary writes ({"content": …} plus an optional "timestamp" echo). It
-// rejects generated keys, collection membership, and unknown fields as
-// record-stage *ValidationError values; content validation and timestamp
-// echo rules remain with the host write path.
+// rejects generated keys, collection membership, annotations, and unknown
+// fields as record-stage *ValidationError values; content validation and
+// timestamp echo rules remain with the host write path.
 func DecodeRecordInput(blockType string, data json.RawMessage) (RecordInput, error) {
 	inputError := func(format string, args ...any) error {
 		return &ValidationError{ContentType: blockType, Stage: StageRecord, Err: fmt.Errorf(format, args...)}
@@ -296,6 +306,9 @@ func DecodeRecordInput(blockType string, data json.RawMessage) (RecordInput, err
 	}
 	if wire.Items != nil {
 		return RecordInput{}, inputError("record items: collection membership cannot be assigned through public input")
+	}
+	if wire.Annotations != nil {
+		return RecordInput{}, inputError("record annotations: annotations cannot be assigned through ordinary writes")
 	}
 	return RecordInput{Timestamp: wire.Timestamp, Content: wire.Content}, nil
 }

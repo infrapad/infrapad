@@ -3,6 +3,7 @@ package slack_test
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,9 +24,9 @@ func TestConversationPresentationGroupsConsecutiveAuthors(t *testing.T) {
 	}
 	items := make([]content.KeyedRecord, len(messages))
 	for i, message := range messages {
-		items[i] = content.NewKeyedItem(conversation, fmt.Sprint(i), at(fmt.Sprintf("10:%02d", i)), message)
+		items[i] = content.NewKeyedItem(conversation, fmt.Sprint(i), at(fmt.Sprintf("10:%02d", i)), message, nil)
 	}
-	collection, err := conversation.NewCollection(items)
+	collection, err := conversation.NewCollection(items, nil)
 	testutil.NoErr(t, err)
 	before, err := json.Marshal(collection)
 	testutil.NoErr(t, err)
@@ -33,6 +34,9 @@ func TestConversationPresentationGroupsConsecutiveAuthors(t *testing.T) {
 	testutil.NoErr(t, err)
 
 	presentation, err := conversation.Present(collection)
+	testutil.NoErr(t, err)
+	testutil.SourceSpans(t, collection, presentation.Cards[0].Markdown)
+	presentation, err = presentation.WithoutSources()
 	testutil.NoErr(t, err)
 	want := "- **Alice** · 2026-10-25 10:00:00 UTC · [source](" + threadURL + ")  \n" +
 		"  First line\n  Second line\n\n  Follow-up\n\n  - A detail\n\n  Another follow-up\n" +
@@ -76,9 +80,9 @@ func TestConversationPresentationAuthorIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conversation := slack.NewConversationType()
 			collection, err := conversation.NewCollection([]content.KeyedRecord{
-				content.NewKeyedItem(conversation, "first", at("10:00"), tc.previous),
-				content.NewKeyedItem(conversation, "second", at("10:01"), tc.current),
-			})
+				content.NewKeyedItem(conversation, "first", at("10:00"), tc.previous, nil),
+				content.NewKeyedItem(conversation, "second", at("10:01"), tc.current, nil),
+			}, nil)
 			testutil.NoErr(t, err)
 			presentation, err := conversation.Present(collection)
 			testutil.NoErr(t, err)
@@ -99,7 +103,7 @@ func TestConversationAttachments(t *testing.T) {
 	testutil.NoErr(t, err)
 	thread, err := registry.Lookup(slack.ThreadTypeName)
 	testutil.NoErr(t, err)
-	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL})
+	root := content.NewItem(thread, at("10:00"), slack.ThreadReference{URL: threadURL}, nil)
 
 	// Attachments shaped after the PagerDuty incident unfurl of data/4.json.
 	const incidentURL = "https://redhat.pagerduty.com/incidents/Q388WQASEWQZYC"
@@ -147,11 +151,13 @@ func TestConversationAttachments(t *testing.T) {
 	// Presentation shows only links; exports keep complete details.
 	conversation := slack.NewConversationType()
 	collection, err := conversation.NewCollection([]content.KeyedRecord{
-		content.NewKeyedItem(conversation, "m", at("10:00"), first),
-	})
+		content.NewKeyedItem(conversation, "m", at("10:00"), first, nil),
+	}, nil)
 	testutil.NoErr(t, err)
 	reloaded := testutil.RoundTripRecord(t, registry, collection)
 	presentation, err := reloaded.ContentType().(content.Presenter).Present(reloaded)
+	testutil.NoErr(t, err)
+	presentation, err = presentation.WithoutSources()
 	testutil.NoErr(t, err)
 	wantBody := "  Related PD Alert - <" + incidentURL + ">\n\n"
 	if got := presentation.Cards[0].Markdown; !strings.HasSuffix(got, wantBody+
@@ -193,4 +199,88 @@ func must[T any](value T, err error) T {
 		panic(err)
 	}
 	return value
+}
+
+// TestConversationSourcePresentation checks the source-aware presentation
+// contract: whole-member sources, exact canonical bodies (also with code),
+// and atomic attachments whose duplicate keys within a message share one
+// target, which annotations then address member-scoped.
+func TestConversationSourcePresentation(t *testing.T) {
+	agent := aiagent.NewMessageType()
+	registry, err := content.NewRegistry([]content.ContentType{agent}, slack.ContentTypes(agent))
+	testutil.NoErr(t, err)
+	conversation := slack.NewConversationType()
+	incident := slack.Attachment{Key: slack.AttachmentKey("https://pd.example/i/1"), Link: "[Incident](https://pd.example/i/1)", Details: "Triggered"}
+	refreshed := incident
+	refreshed.Details = "Resolved"
+	alice := map[string]any{"slack_user_id": "U1"}
+	collection, err := conversation.NewCollection([]content.KeyedRecord{
+		content.NewKeyedItem(conversation, slack.MessageKey("1.1"), at("10:00"), slack.Message{
+			Author: "Alice", Extras: alice, Body: "Look:\n\n```\nkubectl get va\n```", Attachments: []slack.Attachment{incident, refreshed},
+		}, nil),
+
+		content.NewKeyedItem(conversation, slack.MessageKey("1.2"), at("10:01"), slack.Message{
+			Author: "Alice", Extras: alice, Body: "first middle last",
+		}, nil),
+	}, nil)
+	testutil.NoErr(t, err)
+
+	presentation, err := conversation.Present(collection)
+	testutil.NoErr(t, err)
+	markup := presentation.Cards[0].Markdown
+	spans := testutil.SourceSpans(t, collection, markup)
+	var paths []string
+	for _, span := range spans {
+		paths = append(paths, fmt.Sprintf("%s atomic=%t", span.Path, span.Atomic))
+	}
+	attachment := "/items/@slack-message:1.1/content/attachments/@" + incident.Key
+	want := []string{
+		"/items/@slack-message:1.1 atomic=false",
+		"/items/@slack-message:1.1/content/body atomic=false",
+		attachment + " atomic=true",
+		attachment + " atomic=true",
+		"/items/@slack-message:1.2 atomic=false",
+		"/items/@slack-message:1.2/content/body atomic=false",
+	}
+	if strings.Join(paths, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("unexpected source spans:\n%s", strings.Join(paths, "\n"))
+	}
+	if strings.Count(markup, "**Alice**") != 1 {
+		t.Fatalf("consecutive author header not grouped: %q", markup)
+	}
+
+	// Annotate the duplicated attachment atomically and a range in the
+	// neighbouring message. Store paths relative to the carrying member,
+	// removing the /items/@key prefix from presentation paths.
+	attachmentPath, err := content.ParseSourcePath(attachment)
+	testutil.NoErr(t, err)
+	bodyPath, err := content.ParseSourcePath(spans[5].Path)
+	testutil.NoErr(t, err)
+	body := spans[5].Text
+	view, err := content.CollectionView[slack.Message](collection)
+	testutil.NoErr(t, err)
+	if !attachmentPath.HasPrefix(content.MemberPath(view.Items[0].Key())) || !bodyPath.HasPrefix(content.MemberPath(view.Items[1].Key())) {
+		t.Fatal("source mappings address the wrong members")
+	}
+	attachmentAnnotations := []content.Annotation{{ID: "a1", Action: content.ActionHide, Path: attachmentPath[2:].String()}}
+	bodyAnnotations := []content.Annotation{{ID: "a2", Action: content.ActionHighlight, Path: bodyPath[2:].String(),
+		Range: &content.TextRange{Start: len("first "), End: len("first middle"), Fingerprint: content.SourceFingerprint(body)}}}
+	annotated, err := conversation.NewCollection([]content.KeyedRecord{
+		content.NewKeyedItem(conversation, view.Items[0].Key(), view.Items[0].Timestamp(), view.Items[0].ContentValue, attachmentAnnotations),
+		content.NewKeyedItem(conversation, view.Items[1].Key(), view.Items[1].Timestamp(), view.Items[1].ContentValue, bodyAnnotations),
+	}, nil)
+	testutil.NoErr(t, err)
+	testutil.NoErr(t, content.ValidateAnnotations(annotated))
+	reloaded := testutil.RoundTripRecord(t, registry, annotated)
+	members := reloaded.(content.GroupableRecord).KeyedItems()
+	if len(reloaded.Annotations()) != 0 || !reflect.DeepEqual(members[0].Annotations(), attachmentAnnotations) || !reflect.DeepEqual(members[1].Annotations(), bodyAnnotations) {
+		t.Fatalf("annotations lost or attached to the wrong envelope: %+v / %+v / %+v", reloaded.Annotations(), members[0].Annotations(), members[1].Annotations())
+	}
+	// The host strips mappings from this same presentation until the UI
+	// supports them. There is no second renderer.
+	plain, err := presentation.WithoutSources()
+	testutil.NoErr(t, err)
+	if strings.Contains(plain.Cards[0].Markdown, content.SourceElement) {
+		t.Fatalf("host output contains source markers: %q", plain.Cards[0].Markdown)
+	}
 }

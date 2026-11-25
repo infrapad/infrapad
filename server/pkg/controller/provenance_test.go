@@ -37,7 +37,7 @@ func TestProvenanceLifecycle(t *testing.T) {
 	childTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	defer childTx.Rollback()
-	childRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child"})
+	childRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child"}, nil)
 	child, err := ctrl.CreateChildBlockTx(ctx, childTx, doc.Uid, root.BlockNumber, childRecord, "host")
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, childTx.Commit())
@@ -45,7 +45,7 @@ func TestProvenanceLifecycle(t *testing.T) {
 	grandchildTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	defer grandchildTx.Rollback()
-	grandchildRecord := content.NewKeyedItem(f.markdownType, "md:grandchild", at(0), core.Markdown{Text: "grandchild"})
+	grandchildRecord := content.NewKeyedItem(f.markdownType, "md:grandchild", at(0), core.Markdown{Text: "grandchild"}, nil)
 	grandchild, err := ctrl.CreateChildBlockTx(ctx, grandchildTx, doc.Uid, child.BlockNumber, grandchildRecord, "host")
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, grandchildTx.Commit())
@@ -111,7 +111,7 @@ func TestProvenanceLifecycle(t *testing.T) {
 	reviseTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	defer reviseTx.Rollback()
-	editedRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child edited"})
+	editedRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child edited"}, nil)
 	_, err = ctrl.AppendGeneratedRevisionTx(ctx, reviseTx, doc.Uid, child.BlockNumber, editedRecord, "host")
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, reviseTx.Commit())
@@ -263,11 +263,11 @@ func TestProvenanceRejection(t *testing.T) {
 	// parent number.
 	tx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
-	orphanRecord := content.NewKeyedItem(f.markdownType, "md:orphan", at(0), core.Markdown{Text: "orphan"})
+	orphanRecord := content.NewKeyedItem(f.markdownType, "md:orphan", at(0), core.Markdown{Text: "orphan"}, nil)
 	if _, err := ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, model.BlockNumber(999), orphanRecord, "host"); err == nil || !controller.IsInvalidInput(err) {
 		t.Fatalf("expected invalid input for missing parent, got: %v", err)
 	}
-	zeroRecord := content.NewKeyedItem(f.markdownType, "md:zero", at(0), core.Markdown{Text: "zero"})
+	zeroRecord := content.NewKeyedItem(f.markdownType, "md:zero", at(0), core.Markdown{Text: "zero"}, nil)
 	if _, err := ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, 0, zeroRecord, "host"); err == nil || !controller.IsInvalidInput(err) {
 		t.Fatalf("expected invalid input for zero parent, got: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestProvenanceRejection(t *testing.T) {
 	childTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	defer childTx.Rollback()
-	childRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child"})
+	childRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child"}, nil)
 	child, err := ctrl.CreateChildBlockTx(ctx, childTx, doc.Uid, root.BlockNumber, childRecord, "host")
 	testutil.NoErr(t, err)
 	testutil.NoErr(t, childTx.Commit())
@@ -298,7 +298,7 @@ func TestProvenanceRejection(t *testing.T) {
 	testutil.NoErr(t, deleteTx.Commit())
 	failTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
 	testutil.NoErr(t, err)
-	lateRecord := content.NewKeyedItem(f.markdownType, "md:late", at(0), core.Markdown{Text: "late"})
+	lateRecord := content.NewKeyedItem(f.markdownType, "md:late", at(0), core.Markdown{Text: "late"}, nil)
 	if _, err := ctrl.CreateChildBlockTx(ctx, failTx, doc.Uid, root.BlockNumber, lateRecord, "host"); err == nil || !controller.IsInvalidInput(err) {
 		t.Fatalf("expected invalid input for child beneath deleted parent, got: %v", err)
 	}

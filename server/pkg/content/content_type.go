@@ -38,7 +38,10 @@ type Schema struct {
 // also be an Expander.
 type GroupableContentType interface {
 	ContentType
-	NewCollection([]KeyedRecord) (GroupableRecord, error)
+	// NewCollection builds a collection preserving the supplied members and
+	// their annotations. annotations belongs to the collection envelope;
+	// pass nil for a new collection or retained annotations when copying.
+	NewCollection(items []KeyedRecord, annotations []Annotation) (GroupableRecord, error)
 }
 
 // Expander is implemented by primary (reference) types that turn a transient
@@ -167,7 +170,8 @@ func ApplyEventTimestamp(record Record, createdAt time.Time) (Record, error) {
 }
 
 // Presenter is implemented by types providing structured presentation.
-// Without it, Markdown is the fallback.
+// Without it, Markdown is the fallback. Present may include host-owned
+// <infrapad-source> mapping metadata (see SourceMarker).
 type Presenter interface {
 	Present(Record) (Presentation, error)
 }

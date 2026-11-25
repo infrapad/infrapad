@@ -19,8 +19,9 @@ package slack
 #SourceMessage: {
 	// The Slack message timestamp is the stable source identity and must
 	// be nonblank; well-formedness and uniqueness are semantic checks of
-	// the expander/converter.
-	ts: string & =~ "\\S"
+	// the expander/converter. It is embedded in the generated member key
+	// and therefore uses the shared identity-key alphabet.
+	ts: string & =~"^[A-Za-z0-9._:-]+$"
 }
 
 #Payload: {

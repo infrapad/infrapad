@@ -77,7 +77,7 @@ func TestIncidentPresentation(t *testing.T) {
 	}
 
 	// Before enrichment: a plain link; the reference is editable.
-	reference := content.NewItem(incidentType, at("13:03"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL})
+	reference := content.NewItem(incidentType, at("13:03"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL}, nil)
 	body, err := incidentType.RenderMarkdown(reference)
 	testutil.NoErr(t, err)
 	if body != "[PagerDuty incident Q0EXAMPLE]("+incidentURL+")\n" {
@@ -107,7 +107,7 @@ func TestIncidentPresentation(t *testing.T) {
 		"- **A1** (resolved, created 2026-10-25 13:02:00 UTC): NodeDown node-1\n"; summary != want {
 		t.Fatalf("unexpected summary:\n%s", summary)
 	}
-	enriched := content.NewItem(incidentType, at("13:03"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL, Text: summary})
+	enriched := content.NewItem(incidentType, at("13:03"), pagerduty.Incident{ID: "Q0EXAMPLE", URL: incidentURL, Text: summary}, nil)
 	enrichedRecord := testutil.RoundTripRecord(t, registry, enriched)
 	body, err = incidentType.RenderMarkdown(enrichedRecord)
 	testutil.NoErr(t, err)
@@ -132,6 +132,8 @@ func TestIncidentPresentation(t *testing.T) {
 
 	presentation, err := incidentType.(content.Presenter).Present(enrichedRecord)
 	testutil.NoErr(t, err)
+	presentation, err = presentation.WithoutSources()
+	testutil.NoErr(t, err)
 	card := presentation.Cards[0]
 	if card.Markdown != summary || card.Links[0].URL != incidentURL || card.Links[0].Label != "Open in PagerDuty" {
 		t.Fatalf("unexpected presentation: %#v", card)
@@ -149,13 +151,15 @@ func TestTimelinePresentation(t *testing.T) {
 
 	members := []content.KeyedRecord{
 		content.NewKeyedItem(ct, pagerduty.LogEntryKey("L1"), at("13:03"), pagerduty.LogTimelineEntry(
-			pagerduty.SourceLogEntry{ID: "L1", Type: "trigger_log_entry", Summary: "Triggered through the API.", ActorID: "P1"}, incidentURL)),
+			pagerduty.SourceLogEntry{ID: "L1", Type: "trigger_log_entry", Summary: "Triggered through the API.", ActorID: "P1"}, incidentURL), nil),
+
 		content.NewKeyedItem(ct, pagerduty.NoteKey("N1"), at("13:10"), pagerduty.NoteTimelineEntry(
-			pagerduty.SourceNote{ID: "N1", AuthorName: "Alice", Content: "Restarting.\n\nDone."}, incidentURL)),
+			pagerduty.SourceNote{ID: "N1", AuthorName: "Alice", Content: "Restarting.\n\nDone."}, incidentURL), nil),
+
 		content.NewKeyedItem(ct, pagerduty.LogEntryKey("L2"), at("13:20"), pagerduty.LogTimelineEntry(
-			pagerduty.SourceLogEntry{ID: "L2", Summary: "Resolved."}, incidentURL)),
+			pagerduty.SourceLogEntry{ID: "L2", Summary: "Resolved."}, incidentURL), nil),
 	}
-	collection, err := timelineType.NewCollection(members)
+	collection, err := timelineType.NewCollection(members, nil)
 	testutil.NoErr(t, err)
 	reloaded := testutil.RoundTripRecord(t, registry, collection)
 	body, err := ct.RenderMarkdown(reloaded)
@@ -171,8 +175,22 @@ func TestTimelinePresentation(t *testing.T) {
 	}
 	presentation, err := ct.(content.Presenter).Present(reloaded)
 	testutil.NoErr(t, err)
+	presentation, err = presentation.WithoutSources()
+	testutil.NoErr(t, err)
 	if card := presentation.Cards[0]; card.Markdown != want || len(card.Fields) != 0 {
 		t.Fatalf("unexpected presentation: %#v", card)
+	}
+
+	// Members sharing the incident URL are independent keyed sources.
+	sources, err := ct.(content.Presenter).Present(reloaded)
+	testutil.NoErr(t, err)
+	var paths []string
+	for _, span := range testutil.SourceSpans(t, reloaded, sources.Cards[0].Markdown) {
+		paths = append(paths, span.Path)
+	}
+	l1, n1 := "/items/@"+pagerduty.LogEntryKey("L1"), "/items/@"+pagerduty.NoteKey("N1")
+	if len(paths) != 6 || paths[0] != l1 || paths[1] != l1+"/content/text" || paths[2] != n1 || paths[3] != n1+"/content/text" {
+		t.Fatalf("unexpected timeline sources: %v", paths)
 	}
 }
 

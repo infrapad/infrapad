@@ -240,7 +240,7 @@ func (c *Controller) planNewMarkdownBlock(uid model.DocumentUID, blk markdown.Bl
 	if err != nil {
 		return nil, reject(PushInvalidOutput, typ, fmt.Errorf("decode empty seed: %w", err))
 	}
-	seed := content.NewItem(ct, now, seedValue)
+	seed := content.NewItem(ct, now, seedValue, nil)
 	record, err := c.applyMarkdownEdits(seed, blk, len(blk.Header) > 0, strings.TrimSpace(blk.Body) != "", now)
 	if err != nil {
 		return nil, c.markdownEditError(reject, typ, err)

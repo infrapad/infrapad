@@ -27,7 +27,8 @@ func TestMessageScenario(t *testing.T) {
 		Text:   "Node unhealthy.",
 		URL:    "https://slack.example/archives/C1/p1792942610461489",
 		Extras: map[string]any{"slack_message_id": "3"},
-	})
+	}, nil)
+
 	reloaded := testutil.RoundTripRecord(t, registry, record)
 
 	// Markdown rendering returns the message text unchanged, without
@@ -40,6 +41,9 @@ func TestMessageScenario(t *testing.T) {
 
 	// One card: agent title, message Markdown, and the source link.
 	presentation, err := messageType.(content.Presenter).Present(reloaded)
+	testutil.NoErr(t, err)
+	testutil.SourceSpans(t, reloaded, presentation.Cards[0].Markdown)
+	presentation, err = presentation.WithoutSources()
 	testutil.NoErr(t, err)
 	card := presentation.Cards[0]
 	if len(presentation.Cards) != 1 || card.Title != "investigation-agent" || card.Markdown != "Node unhealthy." ||
@@ -69,7 +73,8 @@ func TestMessageScenario(t *testing.T) {
 	original := content.NewKeyedItem(messageType, "agent-2", at("10:03"), aiagent.Message{
 		Agent: "reporter",
 		Text:  "Draft report.\n\n- item\n",
-	})
+	}, nil)
+
 	rendered, err := messageType.RenderMarkdown(original)
 	testutil.NoErr(t, err)
 	roundTripped, err := messageType.(content.MarkdownUpdater).UpdateMarkdown(original, rendered)
@@ -111,7 +116,7 @@ func TestMessageValidation(t *testing.T) {
 	// Go-constructed records are checked the same way.
 	messageType, err := registry.Lookup(aiagent.MessageTypeName)
 	testutil.NoErr(t, err)
-	if err := registry.ValidateRecord(content.NewItem(messageType, at("10:00"), aiagent.Message{Agent: "a", Text: " "})); err == nil {
+	if err := registry.ValidateRecord(content.NewItem(messageType, at("10:00"), aiagent.Message{Agent: "a", Text: " "}, nil)); err == nil {
 		t.Fatal("expected blank text to be rejected")
 	}
 }

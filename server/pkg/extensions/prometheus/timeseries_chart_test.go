@@ -169,7 +169,7 @@ func validateChart(registry *content.Registry, inner string) (content.Record, er
 	if err != nil {
 		return nil, err
 	}
-	record := content.NewItem(ct, at("10:00"), value)
+	record := content.NewItem(ct, at("10:00"), value, nil)
 	return record, registry.ValidateRecord(record)
 }
 

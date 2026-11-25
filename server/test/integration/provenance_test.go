@@ -29,7 +29,7 @@ func markdownBlock(text string) model.Block {
 // keyedMarkdownRecord builds a keyed Core/Markdown record standing in for
 // a generated record carried through the internal host path.
 func keyedMarkdownRecord(markdown *core.MarkdownType, key, text string) content.Record {
-	return content.NewKeyedItem(markdown, key, time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC), core.Markdown{Text: text})
+	return content.NewKeyedItem(markdown, key, time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC), core.Markdown{Text: text}, nil)
 }
 
 // markdownRegistry builds a registry holding one Core/Markdown instance

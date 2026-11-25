@@ -409,7 +409,7 @@ func groupEvents(events []planEvent) ([]plannedRecord, error) {
 		if current == nil {
 			return nil
 		}
-		record, err := current.ct.NewCollection(current.members)
+		record, err := current.ct.NewCollection(current.members, nil)
 		if err != nil {
 			return fmt.Errorf("group %s under block %d: %w", current.ct.Name(), current.parent, err)
 		}

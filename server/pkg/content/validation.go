@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"cuelang.org/go/cue"
-	cueerrors "cuelang.org/go/cue/errors"
 	cuecontext "cuelang.org/go/cue/cuecontext"
+	cueerrors "cuelang.org/go/cue/errors"
 	cuejson "cuelang.org/go/encoding/json"
 )
 
@@ -27,6 +27,9 @@ const (
 	// StageRecord is host-owned record shape/metadata (type association,
 	// timestamps, keys, collection envelopes, expansion identities).
 	StageRecord ValidationStage = "record"
+	// StageAnnotation is host-owned annotation state: annotation form,
+	// targets and ranges against current content, and conflicts.
+	StageAnnotation ValidationStage = "annotation"
 )
 
 // LocationKind is the kind of a LocationStep.
