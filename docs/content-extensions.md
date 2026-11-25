@@ -249,7 +249,20 @@ lines, while preserving the layout in marker-free Markdown. Wrap whole members a
 their header and fields to enable whole-item actions, and use
 `content.AtomicSource` for units that are annotatable only as a whole
 (Slack attachments shown by their link). Unmapped text (headings, generated
-labels) isn't annotatable. Check the mapping in tests with
+labels) isn't annotatable.
+
+These markers are also the backend source contract: `content.ValidateAnnotations`
+derives them once per candidate record from the same `Present` output (card
+Markdown and field values) and enforces them. Whole-block annotations are
+always eligible and never trigger presentation. Every other target, including
+a whole member, needs a marker for that exact record-rooted path; mapping a
+parent does not expose its descendants. An atomic source permits only its
+whole unit: no ranges on it and no targets below it, even separately mapped
+ones. Stored segments that are not eligible stay stored but inactive.
+Presentation failures, malformed markers or paths, and contradictory
+`atomic-annotation` declarations for one path fail validation of source
+targets; types without `Presenter` expose no sources. Do not add separate
+eligibility allowlists. Check the mapping in tests with
 `testutil.SourceSpans`. Until the UI supports mappings, the transport calls
 `Presentation.WithoutSources()` to strip metadata from that same presentation;
 remove this temporary adapter when enabling marker-aware rendering.

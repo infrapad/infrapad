@@ -59,9 +59,10 @@ type TextRange struct {
 type annotationState struct {
 	annotation Annotation
 	path       SourcePath
-	// active means the target currently applies: whole blocks/members always
-	// do; whole sources must still resolve; ranges additionally require one
-	// string with an unchanged fingerprint and valid UTF-8 byte bounds.
+	// active means the target currently applies: whole blocks always do;
+	// other targets must be eligible sources that still resolve; ranges
+	// additionally require one string with an unchanged fingerprint and
+	// valid UTF-8 byte bounds.
 	active bool
 }
 
@@ -76,6 +77,7 @@ func SourceFingerprint(source string) string {
 
 // ValidateAnnotations validates the annotations stored on record and its
 // members without normalizing them. It checks annotation form and ranges,
+// evaluates targets against the record's source contract (see checkTargets),
 // then rejects:
 //   - segments sharing a logical ID with different actions;
 //   - duplicate active whole targets of the same block, member, or source;
@@ -83,11 +85,11 @@ func SourceFingerprint(source string) string {
 //     target (an opposite text action must clear the enclosing annotation);
 //   - overlapping active ranges on the same source, regardless of ID/action.
 //
-// Retained outdated annotations are permitted (inactive). Input validation
-// for new annotations belongs to the future mutation API. Failures are
-// annotation-stage *ValidationError values.
+// Retained outdated or ineligible annotations are permitted (inactive). Strict
+// input validation for new annotations belongs to the future mutation API.
+// Failures are annotation-stage *ValidationError values.
 func ValidateAnnotations(record Record) error {
-	states, err := annotationStates(record)
+	states, err := checkTargets(record)
 	if err != nil {
 		return err
 	}
@@ -115,17 +117,29 @@ func ValidateAnnotations(record Record) error {
 	return nil
 }
 
-// annotationStates reads annotations directly from each carrying envelope.
-func annotationStates(record Record) ([]annotationState, error) {
+// checkTargets evaluates every annotation segment stored on record and its
+// members against current content and the record's source contract. Stored
+// annotations are read directly from each carrying envelope. The source
+// contract is derived at most once, and only when a segment targets anything
+// other than the whole block.
+func checkTargets(record Record) ([]annotationState, error) {
 	if err := checkShape(record); err != nil {
 		return nil, err
 	}
+	var sources *sourceContract
 	var states []annotationState
 	appendEnvelope := func(envelope Record, path SourcePath) error {
 		for _, annotation := range envelope.Annotations() {
-			state, err := evaluateAnnotation(record, path, annotation)
+			if sources == nil && (len(path) > 0 || annotation.Path != "") {
+				var err error
+				sources, err = extractSourceContract(record)
+				if err != nil {
+					return annotationError(record, path, "%w", err)
+				}
+			}
+			state, err := evaluateAnnotation(record, sources, path, annotation)
 			if err != nil {
-				return annotationError(record, path, "%w", err)
+				return annotationError(record, state.path, "%w", err)
 			}
 			states = append(states, state)
 		}
@@ -145,20 +159,26 @@ func annotationStates(record Record) ([]annotationState, error) {
 }
 
 // evaluateAnnotation determines whether a stored annotation segment applies to
-// the current content. Whole-block and whole-member targets are always active;
-// whole-source targets are active while their paths resolve. Ranges are inactive
-// when their source is missing, ambiguous, non-string, or changed, and are never
-// relocated. If the fingerprint matches but the range is not a valid partial
-// UTF-8 byte range, evaluateAnnotation returns an error.
+// the current content. Whole-block targets are always active and never consult
+// the source contract. Other targets (whole member, source, or object, and
+// ranges) are active only when eligible (see [sourceContract.eligible]) and
+// resolvable. Ranges are additionally inactive when their source is ambiguous,
+// non-string, or changed, and are never relocated. If an eligible range's
+// fingerprint matches but it is not a valid partial UTF-8 byte range,
+// evaluateAnnotation returns an error.
 //
 // It assumes [checkShape] has validated the annotation's form through
 // [checkAnnotations].
-func evaluateAnnotation(record Record, envelopePath SourcePath, annotation Annotation) (annotationState, error) {
+func evaluateAnnotation(record Record, sources *sourceContract, envelopePath SourcePath, annotation Annotation) (annotationState, error) {
 	localPath, _ := ParseSourcePath(annotation.Path)
 	path := envelopePath.Append(localPath...)
 	state := annotationState{annotation: annotation, path: path}
-	if len(localPath) == 0 {
+	if len(path) == 0 {
 		state.active = true
+		return state, nil
+	}
+	r := annotation.Range
+	if !sources.eligible(path, r != nil) {
 		return state, nil
 	}
 	values, err := ResolveSourceValues(record, path)
@@ -168,7 +188,6 @@ func evaluateAnnotation(record Record, envelopePath SourcePath, annotation Annot
 	if len(values) == 0 {
 		return state, nil
 	}
-	r := annotation.Range
 	if r == nil {
 		state.active = true
 		return state, nil
@@ -191,6 +210,81 @@ func evaluateAnnotation(record Record, envelopePath SourcePath, annotation Annot
 	}
 	state.active = true
 	return state, nil
+}
+
+// sourceContract is the set of annotatable sources of one candidate record,
+// extracted from its Presenter output by extractSourceContract. It is the
+// single backend declaration of source eligibility, shared with source-aware
+// rendering; there is no separate allowlist. It is scoped to one validation
+// and never cached across records.
+type sourceContract struct {
+	// paths contains the exposed record-rooted paths and their source properties.
+	paths map[string]SourceSpan
+}
+
+// eligible reports whether a non-block target at the record-rooted path is
+// exposed by the source contract:
+//   - the exact path must be mapped; mapping a parent does not expose its
+//     descendants, and a whole member requires its outer member mapping;
+//   - an atomic source permits only its whole unit: no ranges on it and no
+//     targets below it, even if a descendant is separately mapped.
+func (s *sourceContract) eligible(path SourcePath, partial bool) bool {
+	for n := 1; n < len(path); n++ {
+		if s.paths[path[:n].String()].Atomic {
+			return false
+		}
+	}
+	source, mapped := s.paths[path.String()]
+	return mapped && !(source.Atomic && partial)
+}
+
+// extractSourceContract generates the presentation and collects source mappings
+// from card Markdown and field values. Without a Presenter, or without mappings,
+// no source is eligible. Presentation or marker failures and contradictory
+// atomic declarations of one path fail closed rather than falling back to
+// resolvable content paths.
+func extractSourceContract(record Record) (*sourceContract, error) {
+	sc := &sourceContract{paths: make(map[string]SourceSpan)}
+	presenter, ok := record.ContentType().(Presenter)
+	if !ok {
+		return sc, nil
+	}
+	presentation, err := presenter.Present(record)
+	if err != nil {
+		return nil, fmt.Errorf("derive annotation sources: presentation failed: %w", err)
+	}
+	for _, card := range presentation.Cards {
+		texts := []string{card.Markdown}
+		for _, field := range card.Fields {
+			texts = append(texts, field.Value)
+		}
+		for _, text := range texts {
+			spans, _, err := ParseSourceMarkup(text)
+			if err == nil {
+				err = collectSourceMappings(sc, spans)
+			}
+			if err != nil {
+				return nil, fmt.Errorf("derive annotation sources: %w", err)
+			}
+		}
+	}
+	return sc, nil
+}
+
+func collectSourceMappings(sc *sourceContract, spans []SourceSpan) error {
+	for _, span := range spans {
+		if _, err := ParseSourcePath(span.Path); err != nil {
+			return err
+		}
+		if source, seen := sc.paths[span.Path]; seen && source.Atomic != span.Atomic {
+			return fmt.Errorf("source %q has contradictory atomic declarations", span.Path)
+		}
+		sc.paths[span.Path] = span
+		if err := collectSourceMappings(sc, span.Children); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkAnnotations validates an envelope's annotations independently of content.

@@ -9,7 +9,7 @@ import (
 )
 
 const msgCUE = `
-#Msg: close({body: string, attachments?: [...close({key: string, details: string})]})
+#Msg: close({body: string, note?: string, attachments?: [...close({key: string, details: string})]})
 `
 
 type msgAttachment struct {
@@ -19,32 +19,83 @@ type msgAttachment struct {
 
 type msg struct {
 	Body        string          `json:"body"`
+	Note        string          `json:"note,omitempty"`
 	Attachments []msgAttachment `json:"attachments,omitempty"`
 }
 
-// conversation is a groupable test type with keyed nested attachments.
-type conversation struct {
+// conversationType is a groupable test type with keyed nested attachments. Its
+// presentation maps whole members, bodies, and atomic attachments (not notes),
+// adjusted by opts; presents counts presentation derivations.
+type conversationType struct {
 	TypedMarkdownRenderer[GroupableCollection[msg]]
+	opts     presentOpts
+	presents int
 }
 
-func (*conversation) Name() string          { return "Test/Conversation" }
-func (*conversation) ContentSchema() Schema { return Schema{[]byte(msgCUE), "#Msg"} }
-func (*conversation) DecodeJSON(data json.RawMessage) (Content, error) {
+type presentOpts struct {
+	plain       bool   // no source markers at all
+	noMembers   bool   // no whole-member markers
+	atomicBody  bool   // bodies declared atomic
+	markDetails bool   // separately mapped attachment details
+	field       string // extra field value markup
+	err         error
+}
+
+func (c *conversationType) Present(record Record) (Presentation, error) {
+	c.presents++
+	if c.opts.err != nil {
+		return Presentation{}, c.opts.err
+	}
+	view, err := CollectionView[msg](record)
+	if err != nil {
+		return Presentation{}, err
+	}
+	wrap := func(marker SourceMarker, text string) string {
+		if c.opts.plain {
+			return text
+		}
+		return marker.Inline(text)
+	}
+	var markdown strings.Builder
+	for _, item := range view.Items {
+		key := item.Key()
+		body := Source(MemberContentPath(key, FieldSegment("body")))
+		body.Atomic = c.opts.atomicBody
+		member := wrap(body, item.ContentValue.Body)
+		for _, attachment := range item.ContentValue.Attachments {
+			path := MemberContentPath(key, FieldSegment("attachments"), KeySegment(attachment.Key))
+			details := attachment.Details
+			if c.opts.markDetails {
+				details = wrap(Source(path.Append(FieldSegment("details"))), details)
+			}
+			member += "\n- " + wrap(AtomicSource(path), details)
+		}
+		if !c.opts.noMembers {
+			member = wrap(Source(MemberPath(key)), member)
+		}
+		markdown.WriteString(member + "\n\n")
+	}
+	return Presentation{Cards: []Card{{Markdown: markdown.String(), Fields: []Field{{Label: "extra", Value: c.opts.field}}}}}, nil
+}
+
+func (*conversationType) Name() string          { return "Test/Conversation" }
+func (*conversationType) ContentSchema() Schema { return Schema{[]byte(msgCUE), "#Msg"} }
+func (*conversationType) DecodeJSON(data json.RawMessage) (Content, error) {
 	return DecodeContent[msg](data)
 }
-func (c *conversation) NewCollection(items []KeyedRecord, annotations []Annotation) (GroupableRecord, error) {
+func (c *conversationType) NewCollection(items []KeyedRecord, annotations []Annotation) (GroupableRecord, error) {
 	return NewCollection[msg](c, items, annotations)
 }
 
-func newConversation(t *testing.T) (*Registry, *conversation, Record) {
+func newConversation(t *testing.T) (*Registry, *conversationType, Record) {
 	t.Helper()
-	ct := &conversation{}
+	ct := &conversationType{}
 	registry, err := NewRegistry([]ContentType{ct})
 	if err != nil {
 		t.Fatal(err)
 	}
 	record, err := ct.NewCollection([]KeyedRecord{
-		NewKeyedItem(ct, "m1", ts, msg{Body: "Example: first middle last", Attachments: []msgAttachment{
+		NewKeyedItem(ct, "m1", ts, msg{Body: "Example: first middle last", Note: "internal", Attachments: []msgAttachment{
 			{Key: "url:a", Details: "first preview"}, {Key: "url:a", Details: "second preview"}, {Key: "url:b", Details: "other"},
 		}}, nil),
 
@@ -163,7 +214,7 @@ func TestAnnotationCodec(t *testing.T) {
 }
 
 func TestAnnotationValidation(t *testing.T) {
-	_, ct, record := newConversation(t)
+	_, conversationType, record := newConversation(t)
 	original, err := CollectionView[msg](record)
 	if err != nil {
 		t.Fatal(err)
@@ -181,10 +232,51 @@ func TestAnnotationValidation(t *testing.T) {
 	split := rangeOn(body, "first middle last")
 	split.End = split.Start + len("first ")
 	tail := rangeOn(body, "last")
-	for name, tc := range map[string]struct {
+	member := hide("m", "", nil) // an active opposite member reveals active nested targets
+	attachmentB := "/content/attachments/@url:b"
+	for name, testCase := range map[string]struct {
+		opts          presentOpts
 		block, m1, m2 []Annotation
 		wantErr       string
 	}{
+		"unmapped field is inactive": {m1: []Annotation{
+			member, hl("n", "/content/note", nil), hl("r", "/content/note", rangeOn("internal", "inter")),
+		}},
+		"whole atomic attachment is active": {wantErr: "enclosing", m1: []Annotation{member, hl("a", attachmentB, nil)}},
+		"range on atomic source is inactive": {opts: presentOpts{atomicBody: true}, m1: []Annotation{
+			member, hl("r", "/content/body", rangeOn(body, "middle")),
+		}},
+		"whole atomic source is active": {opts: presentOpts{atomicBody: true}, wantErr: "enclosing", m1: []Annotation{
+			member, hl("w", "/content/body", nil),
+		}},
+		"atomic descendant is inactive": {m1: []Annotation{member, hl("d", attachmentB+"/details", nil)}},
+		"separately mapped atomic descendant is inactive": {opts: presentOpts{markDetails: true}, m1: []Annotation{
+			member, hl("d", attachmentB+"/details", nil), hl("r", attachmentB+"/details", rangeOn("other", "oth")),
+		}},
+		"whole member requires member mapping": {opts: presentOpts{noMembers: true},
+			block: []Annotation{hl("b", "", nil)}, m2: []Annotation{hide("x", "", nil)},
+		},
+		"lost mapping makes retained segments inactive": {opts: presentOpts{plain: true}, m1: []Annotation{
+			hl("a", "/content/body", rangeOn(body, "first middle")), hl("b", "/content/body", rangeOn(body, "middle last")),
+		}},
+		"inactive segments keep shared-ID action consistency": {opts: presentOpts{plain: true}, wantErr: "different actions",
+			m1: []Annotation{hl("a", "/content/body", rangeOn(body, "middle"))}, m2: []Annotation{hide("a", "", nil)},
+		},
+		"consistent repeated mapping": {opts: presentOpts{field: Source(MemberContentPath("m1", FieldSegment("body"))).Inline(body)},
+			m1: []Annotation{hl("r", "/content/body", rangeOn(body, "middle"))},
+		},
+		"contradictory atomic declarations": {opts: presentOpts{field: AtomicSource(MemberContentPath("m1", FieldSegment("body"))).Inline(body)},
+			wantErr: "contradictory", m1: []Annotation{hl("r", "/content/body", rangeOn(body, "middle"))},
+		},
+		"malformed source path": {opts: presentOpts{field: `<infrapad-source path="body">x</infrapad-source>`},
+			wantErr: "derive annotation sources", m1: []Annotation{hl("m", "", nil)},
+		},
+		"presentation failure": {opts: presentOpts{err: errors.New("boom")}, wantErr: "presentation failed",
+			m1: []Annotation{hl("a", attachmentB, nil)},
+		},
+		"whole-block only ignores presentation failure": {opts: presentOpts{err: errors.New("boom")},
+			block: []Annotation{hl("b", "", nil)},
+		},
 		"split highlight around hidden word": {m1: []Annotation{
 			hl("h", "/content/body", split), hide("x", "/content/body", rangeOn(body, "middle")), hl("h", "/content/body", tail),
 		}},
@@ -224,23 +316,25 @@ func TestAnnotationValidation(t *testing.T) {
 		"invalid ID": {wantErr: "id must match", m1: []Annotation{hl("a b", "", nil)}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			candidate, err := NewCollection[msg](ct, []KeyedRecord{
-				NewKeyedItem(ct, "m1", ts, original.Items[0].ContentValue, tc.m1),
-				NewKeyedItem(ct, "m2", ts, original.Items[1].ContentValue, tc.m2),
-			}, tc.block)
+			conversationType.opts = testCase.opts
+			defer func() { conversationType.opts = presentOpts{} }()
+			candidate, err := NewCollection[msg](conversationType, []KeyedRecord{
+				NewKeyedItem(conversationType, "m1", ts, original.Items[0].ContentValue, testCase.m1),
+				NewKeyedItem(conversationType, "m2", ts, original.Items[1].ContentValue, testCase.m2),
+			}, testCase.block)
 			if err != nil {
 				t.Fatal(err)
 			}
 			err = ValidateAnnotations(candidate)
-			if tc.wantErr == "" {
+			if testCase.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
 				}
 				return
 			}
 			var validation *ValidationError
-			if !errors.As(err, &validation) || validation.Stage != StageAnnotation || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("expected annotation error containing %q, got %v", tc.wantErr, err)
+			if !errors.As(err, &validation) || validation.Stage != StageAnnotation || !strings.Contains(err.Error(), testCase.wantErr) {
+				t.Fatalf("expected annotation error containing %q, got %v", testCase.wantErr, err)
 			}
 		})
 	}
@@ -249,13 +343,13 @@ func TestAnnotationValidation(t *testing.T) {
 	// targets and unchanged members stay active, even for a shared ID.
 	m1 := []Annotation{hl("a", "/content/body", rangeOn(body, "middle")), hl("w", "/content/attachments/@url:b", nil)}
 	m2 := []Annotation{hl("a", "/content/body", rangeOn(czech, "kůň"))}
-	first := NewKeyedItem(ct, "m1", ts, original.Items[0].ContentValue, m1)
-	second := NewKeyedItem(ct, "m2", ts, original.Items[1].ContentValue, m2)
+	first := NewKeyedItem(conversationType, "m1", ts, original.Items[0].ContentValue, m1)
+	second := NewKeyedItem(conversationType, "m2", ts, original.Items[1].ContentValue, m2)
 	changed, err := WithContent(first, msg{Body: body + " (edited)", Attachments: []msgAttachment{{Key: "url:b", Details: "refreshed"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	refreshed, err := ct.NewCollection([]KeyedRecord{changed.(KeyedRecord), second}, nil)
+	refreshed, err := conversationType.NewCollection([]KeyedRecord{changed.(KeyedRecord), second}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,14 +359,60 @@ func TestAnnotationValidation(t *testing.T) {
 	}
 	// Activity is validation-internal; stored annotations remain on each
 	// member, including the outdated range.
+	sources, err := extractSourceContract(refreshed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for n, member := range members {
 		for i, annotation := range member.Annotations() {
-			state, err := evaluateAnnotation(refreshed, MemberPath(member.Key()), annotation)
+			state, err := evaluateAnnotation(refreshed, sources, MemberPath(member.Key()), annotation)
 			wantActive := n != 0 || i != 0
 			if err != nil || state.active != wantActive {
 				t.Fatalf("member %q annotation %q: active=%t, want %t (%v)", member.Key(), annotation.ID, state.active, wantActive, err)
 			}
 		}
+	}
+}
+
+func TestAnnotationSourceDerivation(t *testing.T) {
+	_, ct, record := newConversation(t)
+	view, err := CollectionView[msg](record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := view.Items[0].ContentValue.Body
+	annotate := func(block, m1, m2 []Annotation) Record {
+		t.Helper()
+		candidate, err := NewCollection[msg](ct, []KeyedRecord{
+			NewKeyedItem(ct, "m1", ts, view.Items[0].ContentValue, m1),
+			NewKeyedItem(ct, "m2", ts, view.Items[1].ContentValue, m2),
+		}, block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return candidate
+	}
+	// Whole-block-only validation does not generate the presentation.
+	ct.presents = 0
+	if err := ValidateAnnotations(annotate([]Annotation{{ID: "b", Action: ActionHighlight}}, nil, nil)); err != nil || ct.presents != 0 {
+		t.Fatalf("whole-block validation: presents=%d (%v)", ct.presents, err)
+	}
+	// Several source targets across members share one derivation.
+	candidate := annotate(nil,
+		[]Annotation{{ID: "m", Action: ActionHighlight}, {ID: "r", Action: ActionHighlight, Path: "/content/body", Range: rangeOn(body, "middle")}},
+		[]Annotation{{ID: "a", Action: ActionHide, Path: "/content/attachments/@url:a"}})
+	if err := ValidateAnnotations(candidate); err != nil || ct.presents != 1 {
+		t.Fatalf("source validation: presents=%d (%v)", ct.presents, err)
+	}
+
+	// Without a presenter, only whole-block targets are eligible: the
+	// opposite source annotation is retained but inactive.
+	n, _, _ := newTypes()
+	standalone := NewItem(n, ts, text{Text: "plain text"}, []Annotation{
+		{ID: "b", Action: ActionHide}, {ID: "s", Action: ActionHighlight, Path: "/content/text"},
+	})
+	if err := ValidateAnnotations(standalone); err != nil {
+		t.Fatalf("source target without presenter must be inactive: %v", err)
 	}
 }
 
