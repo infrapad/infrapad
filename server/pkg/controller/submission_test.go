@@ -3,10 +3,11 @@ package controller_test
 // Focused orchestration checks for payload submission beyond the lifecycle
 // tests (expansion_test.go, server/test/e2e/payload_submission_test.go):
 // classification of invalid producer input and invalid extension output,
-// rejected before any write.
+// rejected before any write, and preservation of stored primary annotations.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/infrapad/infrapad/server/internal/testext"
 	"github.com/infrapad/infrapad/server/internal/testutil"
+	"github.com/infrapad/infrapad/server/pkg/content"
 	"github.com/infrapad/infrapad/server/pkg/controller"
 	"github.com/infrapad/infrapad/server/pkg/model"
 )
@@ -99,4 +101,49 @@ func TestSubmitBlockPayloadDownstreamPath(t *testing.T) {
 			t.Fatalf("rejected submission appended %d revisions", got-before)
 		}
 	}
+}
+
+// Unlike Markdown callbacks, expanders may reconstruct their primary. The
+// host carries its stored annotations forward rather than rejecting it.
+func TestSubmitBlockPayloadPrimaryAnnotationInheritance(t *testing.T) {
+	for _, returned := range [][]content.Annotation{
+		nil,
+		{{ID: "producer", Action: content.ActionHide}},
+	} {
+		name := "omitted"
+		if len(returned) > 0 {
+			name = "replaced"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t)
+			ct := &reconstructedPrimaryType{SnapshotType: f.snapshotType, annotations: returned}
+			registry, err := content.NewRegistry([]content.ContentType{ct})
+			testutil.NoErr(t, err)
+			f.registry = registry
+			f.ctrl = controller.New(f.store, registry)
+			doc, err := f.ctrl.CreateDocument(ctx, model.Document{Title: "primary annotations", Blocks: []model.Block{
+				{Type: ct.Name(), Content: []byte(`{"name":"primary"}`)},
+			}})
+			testutil.NoErr(t, err)
+			stored := []content.Annotation{{ID: "curation", Action: content.ActionHighlight}}
+			annotateLatest(t, f, doc.Uid, 1, stored, nil)
+			before := len(f.store.blocks[doc.Uid])
+			_, err = f.ctrl.SubmitBlockPayload(ctx, doc.Uid, 1, []byte(`{}`), "")
+			testutil.NoErr(t, err)
+			expectBlockAnnotations(t, f, doc.Uid, 1, stored, nil)
+			if got := len(f.store.blocks[doc.Uid]); got != before {
+				t.Fatalf("identical reconstructed primary appended revisions: %d -> %d", before, got)
+			}
+		})
+	}
+}
+
+type reconstructedPrimaryType struct {
+	*testext.SnapshotType
+	annotations []content.Annotation
+}
+
+func (ct *reconstructedPrimaryType) Expand(_ context.Context, existing content.Record, _ json.RawMessage) (content.ExpansionResult, error) {
+	return content.ExpansionResult{Record: content.NewItem(existing.ContentType(), existing.Timestamp(), existing.(content.ItemRecord).Content(), ct.annotations)}, nil
 }

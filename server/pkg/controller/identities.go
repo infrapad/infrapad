@@ -1,8 +1,7 @@
 package controller
 
-// Generated-block identities: record-preserving internal writes and the
-// pure membership matcher consumed by payload reconciliation
-// (reconciliation.go).
+// Generated-block identities: the pure membership matcher consumed by payload
+// reconciliation (reconciliation.go) and identity checks for host writes.
 //
 // A generated constituent's identity is its document, its immediate
 // generating parent block, and its opaque non-empty key. Keys are unique
@@ -12,68 +11,19 @@ package controller
 // the same content type: a key changing content type does not retain its
 // old block number.
 //
-// The write helpers here take validated content.Record values (see
-// Registry.ValidateRecord), never inner-content submissions: keys, member
-// order, event timestamps, and inner values survive writes unchanged.
-// Revised records are persisted through the shared record-write decision
-// (revisions.go), so content types with a content.RevisionPolicy may
-// replace the latest revision in place.
+// Host writes take full content.Record values, never inner-content
+// submissions. Reconciliation plans generated revisions and persists them
+// through the shared record-write decision (revisions.go).
 // Ordinary public writes keep submitting inner content only.
 
 import (
 	"context"
-	"fmt"
 	"sort"
 
 	"github.com/infrapad/infrapad/server/pkg/content"
 	"github.com/infrapad/infrapad/server/pkg/model"
 	"github.com/infrapad/infrapad/server/pkg/store"
 )
-
-// AppendGeneratedRevisionTx appends a new revision of an existing live
-// generated block from a validated record (or, for content types with a
-// content.RevisionPolicy, replaces the latest revision in place or skips
-// an unchanged record; see storeRecord), preserving the immutable parent
-// relationship, content type, and (for standalone references) key.
-// Collection membership and the derived anchor may change freely while the
-// block number stays stable. New member keys must not collide with the
-// keys of the parent's other live children. Callers compose this with the
-// other transaction-scoped host helpers inside one BeginHostTx
-// transaction; rejected operations leave the transaction untouched for
-// rollback.
-func (c *Controller) AppendGeneratedRevisionTx(ctx context.Context, tx store.Tx, documentUID model.DocumentUID, blockNumber model.BlockNumber, record content.Record, author model.AuthorID) (model.Block, error) {
-	if err := checkGeneratedRecord(record); err != nil {
-		return model.Block{}, err
-	}
-
-	latest, err := tx.Blocks().Get(ctx, documentUID, blockNumber, 0)
-	if err != nil {
-		return model.Block{}, fmt.Errorf("get latest block for generated revision: %w", err)
-	}
-	if latest.Status == model.DeletedBlock {
-		return model.Block{}, invalidInput("block %d: already deleted", blockNumber)
-	}
-	if latest.ParentBlockNumber == nil {
-		return model.Block{}, invalidInput("block %d: not a generated block", blockNumber)
-	}
-	if err := c.deserializeRecord(&latest); err != nil {
-		return model.Block{}, err
-	}
-	if record.ContentType().Name() != latest.Type {
-		return model.Block{}, invalidInput("block %d: content type %q cannot be changed to %q", blockNumber, latest.Type, record.ContentType().Name())
-	}
-	if err := checkIdentityChange(latest.Record, record, blockNumber); err != nil {
-		return model.Block{}, err
-	}
-	if err := c.registry.ValidateRecord(record); err != nil {
-		return model.Block{}, fmt.Errorf("block %d: %w", blockNumber, err)
-	}
-	if err := c.checkSiblingKeys(ctx, tx, documentUID, *latest.ParentBlockNumber, record, blockNumber); err != nil {
-		return model.Block{}, err
-	}
-
-	return storeRecord(ctx, tx, documentUID, latest, record, latest.Status, author)
-}
 
 // MembershipMatch pairs one live generated block with the desired record
 // whose membership it retains.

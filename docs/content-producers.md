@@ -127,11 +127,13 @@ api -X POST "$API/v1/$DOC/blocks/$THREAD:submitPayload" -d @payload-2.json \
 4 rev=2 Slack/Conversation
 ```
 
-Block numbers stay the same. Only the changed conversation blocks get new
-revisions (the earliest message, and so the thread time, is unchanged); the earlier content is still in
-`GET /v1/$DOC/blocks/2/history`. The generated blocks also appear in the
-UI and in exported Markdown; agents editing a document must leave them
-untouched.
+In this Slack example, block numbers stay the same and only the changed
+conversation blocks get new revisions (the earliest message, and so the
+thread time, is unchanged). The earlier content is still in
+`GET /v1/$DOC/blocks/2/history`. Other content types may refresh data in place
+without advancing the revision number (see [Revision policies](#revision-policies)).
+The generated blocks also appear in the UI and in exported Markdown; agents
+editing a document must leave their content untouched.
 
 ## Reference timestamps
 
@@ -169,7 +171,9 @@ All selected times are stored in UTC with the source precision.
 - **Complete replacement.** Every submission describes the entire source
   state. The server compares the output with the stored generated blocks:
   - unchanged blocks keep their revision,
-  - changed blocks get a new revision under the same block number,
+  - matched changed blocks keep their block number and either get a new
+    revision or refresh in place, according to their [revision
+    policy](#revision-policies),
   - new items are added,
   - generated output that isn't in the payload is deleted (history is
     kept).
@@ -198,6 +202,30 @@ All selected times are stored in UTC with the source precision.
   ```
 
   Unknown fields are rejected everywhere except inside `extras` objects.
+
+## Revision policies
+
+By default, content changes create a new revision. A content type can instead
+refresh selected data in the latest revision **in place**. The change is saved,
+but the revision number, author, and revision creation time stay unchanged.
+This applies to payload refreshes of both the primary and matched generated
+blocks, as well as ordinary block updates and Markdown edits.
+
+For example, `Prometheus/TimeSeriesChart` and `Loki/Logs` refresh results-only
+changes in place. Changes to their query, title, description, or explicit
+timestamp create a new revision; chart unit changes do too. These two types
+receive results through ordinary block updates, not `submitPayload`.
+
+The host overrides an in-place policy for status/lifecycle or structural
+changes, including event timestamps and collection membership or order. It
+also creates a revision when a content update makes an active partial-range
+annotation lose its matching source, preserving the annotated evidence.
+
+Do not use an unchanged revision number as proof that content is unchanged.
+History retains the last data stored in each revision before the next one
+was created, not every in-place snapshot. Identical payload submissions remain
+no-ops. Extension authors can find the policy contract in
+[Revision policy: in-place updates](content-extensions.md#revision-policy-in-place-updates).
 
 ## Payload validation
 

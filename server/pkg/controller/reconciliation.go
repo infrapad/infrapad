@@ -26,6 +26,11 @@ package controller
 //     Unmatched old blocks are retired with cascading deletion; their
 //     descendants are excluded from planning, which is repeated until the
 //     retired set is stable.
+//     Annotations follow the final groups: members carry theirs from the
+//     live block holding their key, and every group with surviving
+//     members of an old collection receives a copy of that collection's
+//     whole-block annotations (same logical IDs), so a split copies them
+//     to all fragments. Entirely new groups start without any.
 //  4. Application of the validated final plan: retirements, record
 //     revisions (only for semantically changed records; content types
 //     with a revision policy may replace the latest revision in place,
@@ -72,11 +77,20 @@ type desiredTree struct {
 // boundary; only final records and parent relationships are inputs.
 func (c *Controller) reconcileTree(ctx context.Context, tx store.Tx, documentUID model.DocumentUID, latest, live map[model.BlockNumber]model.Block, root model.Block, tree *desiredTree, author model.AuthorID) error {
 	nodes := tree.flatten(0)
+	// Unlike Markdown callbacks, Expanders return resulting primary state
+	// without Markdown's full metadata-preservation contract (timestamps may change).
+	// Built-ins preserve annotations via WithContent/WithTimestamp, but the
+	// host must still restore stored curation if a primary is reconstructed.
+	// Generated members inherit separately from their live origins below.
+	rootRecord, err := inheritAnnotations(live[root.BlockNumber].Record, nodes[0].record)
+	if err != nil {
+		return err
+	}
+	nodes[0].record = rootRecord
 	// Plan until the retired set is stable: retiring a block excludes its
 	// descendants, which may in turn change grouping elsewhere.
 	excluded := map[model.BlockNumber]bool{}
 	var p *reconcilePlan
-	var err error
 	for iteration := 0; ; iteration++ {
 		if p, err = planReconciliation(live, root, nodes, excluded); err != nil {
 			return err
@@ -194,8 +208,11 @@ type parentKey struct {
 func planReconciliation(live map[model.BlockNumber]model.Block, root model.Block, nodes []desiredNode, excluded map[model.BlockNumber]bool) (*reconcilePlan, error) {
 	// Group across the whole document first: even another primary's output
 	// can split a collection. No block identities are assigned at this stage.
-	events, oldChildren := buildPlanningInput(live, root, nodes, excluded)
-	desired, err := groupEvents(events)
+	events, oldChildren, wholeBlock, err := buildPlanningInput(live, root, nodes, excluded)
+	if err != nil {
+		return nil, err
+	}
+	desired, err := groupEvents(events, wholeBlock)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +245,7 @@ func planReconciliation(live map[model.BlockNumber]model.Block, root model.Block
 	p := &reconcilePlan{
 		primary:        root,
 		primaryRecord:  nodes[0].record,
-		primaryChanged: !content.EqualRecords(root.Record, nodes[0].record),
+		primaryChanged: !sameRecord(root.Record, nodes[0].record),
 		final:          map[model.BlockNumber][]content.Record{},
 		provisional:    map[parentKey]model.BlockNumber{},
 	}
@@ -252,8 +269,8 @@ func planReconciliation(live map[model.BlockNumber]model.Block, root model.Block
 			old[blk.BlockNumber] = blk
 		}
 		for _, m := range match.Matches {
-			// Append revisions only for semantic changes.
-			if blk := old[m.BlockNumber]; !content.EqualRecords(blk.Record, m.Record) {
+			// Write only semantic or annotation changes.
+			if blk := old[m.BlockNumber]; !sameRecord(blk.Record, m.Record) {
 				p.revisions = append(p.revisions, plannedRevision{block: blk, record: m.Record})
 			}
 		}
@@ -290,7 +307,12 @@ func planReconciliation(live map[model.BlockNumber]model.Block, root model.Block
 // non-excluded block contributes its persisted members. Desired output
 // under a provisional (negative) parent number belongs to a reference
 // that will be created.
-func buildPlanningInput(live map[model.BlockNumber]model.Block, root model.Block, nodes []desiredNode, excluded map[model.BlockNumber]bool) ([]planEvent, map[model.BlockNumber][]model.Block) {
+//
+// Every generated event carries the annotations of its origin member
+// (none for new members), replacing any supplied with desired output;
+// wholeBlock indexes the whole-block annotations of live collections for
+// groupEvents. Excluded (retired-subtree) and deleted blocks are no origins.
+func buildPlanningInput(live map[model.BlockNumber]model.Block, root model.Block, nodes []desiredNode, excluded map[model.BlockNumber]bool) ([]planEvent, map[model.BlockNumber][]model.Block, map[model.BlockNumber][]content.Annotation, error) {
 	target := root.BlockNumber
 	replacedParents := map[model.BlockNumber]bool{}
 	for _, node := range nodes {
@@ -307,6 +329,8 @@ func buildPlanningInput(live map[model.BlockNumber]model.Block, root model.Block
 		key    string
 	}
 	origins := map[originKey]model.BlockNumber{}
+	memberAnnotations := map[originKey][]content.Annotation{}
+	wholeBlockAnnotations := map[model.BlockNumber][]content.Annotation{}
 
 	numbers := make([]model.BlockNumber, 0, len(live))
 	for number := range live {
@@ -331,6 +355,10 @@ func buildPlanningInput(live map[model.BlockNumber]model.Block, root model.Block
 		oldChildren[parent] = append(oldChildren[parent], blk)
 		for _, member := range content.Members(blk.Record) {
 			origins[originKey{parent, blk.Type, member.Key()}] = number
+			memberAnnotations[originKey{parent, blk.Type, member.Key()}] = member.Annotations()
+		}
+		if _, collection := blk.Record.(content.GroupableRecord); collection {
+			wholeBlockAnnotations[number] = blk.Record.Annotations()
 		}
 		if replacedParents[parent] {
 			continue // replaced by the desired output below
@@ -345,10 +373,16 @@ func buildPlanningInput(live map[model.BlockNumber]model.Block, root model.Block
 	for n := range events {
 		e := &events[n]
 		if e.record != nil {
-			e.origin = origins[originKey{e.parent, e.record.ContentType().Name(), e.key}]
+			k := originKey{e.parent, e.record.ContentType().Name(), e.key}
+			e.origin = origins[k]
+			carried, err := withItemAnnotations(e.record, memberAnnotations[k])
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			e.record = carried.(content.KeyedRecord)
 		}
 	}
-	return events, oldChildren
+	return events, oldChildren, wholeBlockAnnotations, nil
 }
 
 // generatedEvents flattens a generated record of parent into events.
@@ -373,8 +407,10 @@ func generatedEvents(parent model.BlockNumber, record content.Record) []planEven
 }
 
 // groupEvents sorts events in place and groups adjacent compatible events
-// into desired records. It neither matches block identities nor writes.
-func groupEvents(events []planEvent) ([]plannedRecord, error) {
+// into desired records. A group with an old origin receives that
+// collection's whole-block annotations (wholeBlock). It neither matches
+// block identities nor writes.
+func groupEvents(events []planEvent, wholeBlockAnnotations map[model.BlockNumber][]content.Annotation) ([]plannedRecord, error) {
 	// Chronological planning order defines which members are adjacent.
 	// Preserve construction order for equal timestamp/owner/key tuples:
 	// buildPlanningInput traverses existing blocks by block number and
@@ -409,7 +445,7 @@ func groupEvents(events []planEvent) ([]plannedRecord, error) {
 		if current == nil {
 			return nil
 		}
-		record, err := current.ct.NewCollection(current.members, nil)
+		record, err := current.ct.NewCollection(current.members, wholeBlockAnnotations[current.origin])
 		if err != nil {
 			return fmt.Errorf("group %s under block %d: %w", current.ct.Name(), current.parent, err)
 		}
@@ -474,7 +510,7 @@ func groupEvents(events []planEvent) ([]plannedRecord, error) {
 // records are persisted (revision policies), before any write.
 func (c *Controller) validatePlan(p *reconcilePlan) error {
 	if p.primaryChanged {
-		if err := c.registry.ValidateRecord(p.primaryRecord); err != nil {
+		if err := c.validateCandidate(p.primaryRecord); err != nil {
 			return fmt.Errorf("block %d: %w", p.primary.BlockNumber, err)
 		}
 		newRevision, err := shouldCreateRevision(p.primary, p.primaryRecord, p.primary.Status)
@@ -494,7 +530,7 @@ func (c *Controller) validatePlan(p *reconcilePlan) error {
 		if err := checkIdentityChange(rev.block.Record, rev.record, rev.block.BlockNumber); err != nil {
 			return err
 		}
-		if err := c.registry.ValidateRecord(rev.record); err != nil {
+		if err := c.validateCandidate(rev.record); err != nil {
 			return fmt.Errorf("block %d: %w", rev.block.BlockNumber, err)
 		}
 		newRevision, err := shouldCreateRevision(rev.block, rev.record, rev.block.Status)
@@ -507,7 +543,7 @@ func (c *Controller) validatePlan(p *reconcilePlan) error {
 		if err := checkGeneratedRecord(creation.record); err != nil {
 			return err
 		}
-		if err := c.registry.ValidateRecord(creation.record); err != nil {
+		if err := c.validateCandidate(creation.record); err != nil {
 			return fmt.Errorf("new output of block %d: %w", creation.parent, err)
 		}
 	}

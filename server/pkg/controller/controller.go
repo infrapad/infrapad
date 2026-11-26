@@ -119,9 +119,11 @@ func (c *Controller) buildRecord(blockType string, inner json.RawMessage, ts tim
 }
 
 // updatedRecord validates the submitted inner content JSON and replaces
-// the inner value of existing while preserving its type association and
-// key and event timestamp (re-derived for content.EventTimestamper types;
-// a changed timestamp is structural and creates a revision).
+// the inner value of existing (the latest stored record) while preserving
+// its type association, key, annotations, and event timestamp (re-derived
+// for content.EventTimestamper types; a changed timestamp is structural and
+// creates a revision). The completed record's annotations are validated
+// against the new content.
 func (c *Controller) updatedRecord(existing content.Record, blockType string, inner json.RawMessage, createdAt time.Time) (content.Record, error) {
 	value, err := c.registry.DecodeContent(blockType, inner)
 	if err != nil {
@@ -134,7 +136,23 @@ func (c *Controller) updatedRecord(existing content.Record, blockType string, in
 	if err := c.registry.ValidateRecord(updated); err != nil {
 		return nil, err
 	}
-	return content.ApplyEventTimestamp(updated, createdAt)
+	updated, err = content.ApplyEventTimestamp(updated, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	if err := content.ValidateAnnotations(updated); err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// validateCandidate validates a completed record before it is persisted:
+// the record itself and its (carried) annotations.
+func (c *Controller) validateCandidate(record content.Record) error {
+	if err := c.registry.ValidateRecord(record); err != nil {
+		return err
+	}
+	return content.ValidateAnnotations(record)
 }
 
 // serializeRecord stores the full host record envelope on blk.

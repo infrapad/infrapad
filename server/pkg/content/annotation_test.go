@@ -365,7 +365,8 @@ func TestAnnotationValidation(t *testing.T) {
 	}
 	for n, member := range members {
 		for i, annotation := range member.Annotations() {
-			state, err := evaluateAnnotation(refreshed, sources, MemberPath(member.Key()), annotation)
+			localPath, _ := ParseSourcePath(annotation.Path)
+			state, err := evaluateAnnotation(refreshed, sources, annotation, MemberPath(member.Key()).Append(localPath...))
 			wantActive := n != 0 || i != 0
 			if err != nil || state.active != wantActive {
 				t.Fatalf("member %q annotation %q: active=%t, want %t (%v)", member.Key(), annotation.ID, state.active, wantActive, err)
@@ -454,5 +455,54 @@ func TestSourceMarkup(t *testing.T) {
 	}
 	if _, _, err := ParseSourceMarkup("<infrapad-source path=\"/content\">open"); err == nil {
 		t.Fatal("unterminated marker accepted")
+	}
+}
+
+// TestAnnotationsRequireRevision covers lifecycle revision protection: only an
+// active range whose carried source no longer matches requires a revision.
+func TestAnnotationsRequireRevision(t *testing.T) {
+	_, ct, record := newConversation(t)
+	view, err := CollectionView[msg](record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := view.Items[0].ContentValue.Body
+	active := Annotation{ID: "r", Action: ActionHighlight, Path: "/content/body", Range: rangeOn(body, "middle")}
+	outdated := Annotation{ID: "o", Action: ActionHighlight, Path: "/content/body", Range: rangeOn("older body", "older")}
+	whole := Annotation{ID: "w", Action: ActionHighlight, Path: "/content/body"}
+	build := func(m1Body, m2Body string, m1 []Annotation) Record {
+		t.Helper()
+		first, second := view.Items[0].ContentValue, view.Items[1].ContentValue
+		first.Body, second.Body = m1Body, m2Body
+		candidate, err := NewCollection[msg](ct, []KeyedRecord{
+			NewKeyedItem(ct, "m1", ts, first, m1),
+			NewKeyedItem(ct, "m2", ts, second, nil),
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return candidate
+	}
+	m2Body := view.Items[1].ContentValue.Body
+	for _, tc := range []struct {
+		name        string
+		annotations []Annotation
+		m1Body      string
+		m2Body      string
+		want        bool
+	}{
+		{"active range loses its source", []Annotation{active}, "changed", m2Body, true},
+		{"unchanged source", []Annotation{active}, body, "neighbor changed", false},
+		{"already inactive range", []Annotation{outdated}, "changed", m2Body, false},
+		{"whole source survives", []Annotation{whole}, "changed", m2Body, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := build(body, m2Body, tc.annotations)
+			next := build(tc.m1Body, tc.m2Body, tc.annotations)
+			got, err := AnnotationsRequireRevision(previous, next)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %t (%v), want %t", got, err, tc.want)
+			}
+		})
 	}
 }

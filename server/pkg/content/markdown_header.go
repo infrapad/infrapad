@@ -25,8 +25,8 @@ type MarkdownHeader interface {
 	MarkdownHeader(existing Record) (MarkdownFields, error)
 	// UpdateMarkdownHeader returns replacement state for the header with
 	// replacement (not patch) semantics: omitted optional header fields
-	// are removed, while body-owned fields and host metadata are
-	// preserved. It must mutate neither existing nor fields.
+	// are removed, while body-owned fields and host metadata (including
+	// annotations) are preserved. It must mutate neither existing nor fields.
 	UpdateMarkdownHeader(existing Record, fields MarkdownFields) (Record, error)
 }
 

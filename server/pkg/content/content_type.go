@@ -89,7 +89,7 @@ type EmittedBlock struct {
 type MarkdownUpdater interface {
 	// UpdateMarkdown returns replacement state for the body without mutating
 	// existing. Body-represented fields are replaced; other content and the
-	// record metadata are preserved (see WithContent).
+	// record metadata, including annotations, are preserved (see WithContent).
 	UpdateMarkdown(existing Record, body string) (Record, error)
 }
 

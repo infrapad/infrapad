@@ -1,9 +1,9 @@
 package integration
 
 // Generated-block identity persistence against the real PostgreSQL store:
-// grouped constituents and a keyed standalone reference survive internal
-// host writes and reads/history, and a matched revision retains the block
-// number while history keeps the previous membership.
+// grouped constituents and a keyed standalone reference survive child
+// creation and reads, and matching retains the collection's block number
+// when its anchor is removed. Reconciliation persistence is tested separately.
 
 import (
 	"context"
@@ -26,9 +26,8 @@ func identityAt(minute int) time.Time {
 // TestGeneratedIdentityPersistenceRoundTrip covers the focused identity
 // scenario: create grouped and standalone generated output through the
 // host path, verify keys, memberships, timestamps, inner values, and
-// provenance through reads, then match and append a revision removing the
-// collection's first member while the block number stays stable and
-// history retains the previous membership.
+// provenance through reads, then match output removing the collection's
+// first member while the block number stays stable.
 func TestGeneratedIdentityPersistenceRoundTrip(t *testing.T) {
 	ctx := context.Background()
 
@@ -139,48 +138,4 @@ func TestGeneratedIdentityPersistenceRoundTrip(t *testing.T) {
 		t.Fatalf("expected the agent block unmatched, got %d", matches.UnmatchedBlocks[0].BlockNumber)
 	}
 
-	// The revision keeps the block number, moves the anchor, and history
-	// retains the previous membership.
-	tx, err = ctrl.BeginHostTx(ctx, doc.Uid)
-	testutil.NoErr(t, err)
-	revision, err := ctrl.AppendGeneratedRevisionTx(ctx, tx, doc.Uid, convBlock.BlockNumber, revised, "host")
-	testutil.NoErr(t, err)
-	testutil.NoErr(t, tx.Commit())
-	if revision.BlockNumber != convBlock.BlockNumber || revision.RevisionNumber != 2 {
-		t.Fatalf("unexpected revision %d/%d", revision.BlockNumber, revision.RevisionNumber)
-	}
-	latest, err := ctrl.GetBlock(ctx, doc.Uid, convBlock.BlockNumber, 0)
-	testutil.NoErr(t, err)
-	latestView, err := content.CollectionView[slack.Message](latest.Record)
-	testutil.NoErr(t, err)
-	if len(latestView.Items) != 2 || latestView.Items[0].Key() != slack.MessageKey("2") ||
-		!latestView.Timestamp().Equal(identityAt(1)) {
-		t.Fatalf("unexpected revised membership: %#v", latestView.Items)
-	}
-	history, err := ctrl.ListBlockHistory(ctx, doc.Uid, convBlock.BlockNumber)
-	testutil.NoErr(t, err)
-	if len(history) != 2 {
-		t.Fatalf("expected 2 revisions, got %d", len(history))
-	}
-	firstView, err := content.CollectionView[slack.Message](history[0].Record)
-	testutil.NoErr(t, err)
-	if len(firstView.Items) != 3 || firstView.Items[0].Key() != slack.MessageKey("1") {
-		t.Fatalf("history lost the previous membership: %#v", firstView.Items)
-	}
-
-	// Illegal identity changes are rejected as invalid input and roll back
-	// without new revisions.
-	revisionsBefore := len(history)
-	failTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
-	testutil.NoErr(t, err)
-	if _, err := ctrl.AppendGeneratedRevisionTx(ctx, failTx, doc.Uid, agentBlock.BlockNumber,
-		content.NewKeyedItem(agentType, slack.MessageKey("other"), identityAt(2), aiagent.Message{Agent: "a", Text: "b"}, nil), "host"); err == nil || !controller.IsInvalidInput(err) {
-		t.Fatalf("expected invalid input for a reference key change, got: %v", err)
-	}
-	failTx.Rollback()
-	history, err = ctrl.ListBlockHistory(ctx, doc.Uid, convBlock.BlockNumber)
-	testutil.NoErr(t, err)
-	if len(history) != revisionsBefore {
-		t.Fatalf("rejected revision changed history: %d != %d", len(history), revisionsBefore)
-	}
 }

@@ -117,6 +117,65 @@ func ValidateAnnotations(record Record) error {
 	return nil
 }
 
+// AnnotationsRequireRevision is the lifecycle revision-protection check for
+// replacing the stored previous record with next, which carries the inherited
+// annotations. It reports whether a partial-range segment active on previous
+// is carried on next but its source no longer matches there: the string
+// changed, disappeared, became non-string, or became ambiguous. Hosts then
+// append a new revision instead of refreshing in place, so the annotated
+// evidence is retained in history; the segment itself stays stored and is
+// evaluated normally (inactive) on next.
+//
+// Already inactive ranges, whole targets, and pure eligibility changes (an
+// unchanged source that is no longer mapped) never require a revision.
+// Errors from evaluating previous are annotation-stage *ValidationError values.
+func AnnotationsRequireRevision(previous, next Record) (bool, error) {
+	states, err := checkTargets(previous)
+	if err != nil {
+		return false, err
+	}
+	active := map[rangeSegment]bool{}
+	for _, state := range states {
+		if state.active && state.annotation.Range != nil {
+			active[newRangeSegment(state.path, state.annotation)] = true
+		}
+	}
+	if len(active) == 0 {
+		return false, nil
+	}
+	required := false
+	err = forEachAnnotation(next, func(path SourcePath, annotation Annotation) error {
+		if required || annotation.Range == nil || !active[newRangeSegment(path, annotation)] {
+			return nil
+		}
+		values, err := ResolveSourceValues(next, path)
+		if err != nil {
+			return annotationError(next, path, "%w", err)
+		}
+		if len(values) != 1 {
+			required = true
+		} else if source, ok := values[0].(string); !ok || SourceFingerprint(source) != annotation.Range.Fingerprint {
+			required = true
+		}
+		return nil
+	})
+	return required, err
+}
+
+// rangeSegment identifies one stored partial-range segment by its
+// record-rooted target and stored values, to pair a segment on two versions
+// of the same block.
+type rangeSegment struct {
+	path   string
+	id     string
+	action AnnotationAction
+	bounds TextRange
+}
+
+func newRangeSegment(path SourcePath, annotation Annotation) rangeSegment {
+	return rangeSegment{path: path.String(), id: annotation.ID, action: annotation.Action, bounds: *annotation.Range}
+}
+
 // checkTargets evaluates every annotation segment stored on record and its
 // members against current content and the record's source contract. Stored
 // annotations are read directly from each carrying envelope. The source
@@ -128,34 +187,48 @@ func checkTargets(record Record) ([]annotationState, error) {
 	}
 	var sources *sourceContract
 	var states []annotationState
-	appendEnvelope := func(envelope Record, path SourcePath) error {
-		for _, annotation := range envelope.Annotations() {
-			if sources == nil && (len(path) > 0 || annotation.Path != "") {
-				var err error
-				sources, err = extractSourceContract(record)
-				if err != nil {
-					return annotationError(record, path, "%w", err)
-				}
-			}
-			state, err := evaluateAnnotation(record, sources, path, annotation)
+	err := forEachAnnotation(record, func(path SourcePath, annotation Annotation) error {
+		if sources == nil && len(path) > 0 {
+			var err error
+			sources, err = extractSourceContract(record)
 			if err != nil {
-				return annotationError(record, state.path, "%w", err)
+				return annotationError(record, path, "%w", err)
 			}
-			states = append(states, state)
+		}
+		state, err := evaluateAnnotation(record, sources, annotation, path)
+		if err != nil {
+			return annotationError(record, state.path, "%w", err)
+		}
+		states = append(states, state)
+		return nil
+	})
+	return states, err
+}
+
+// forEachAnnotation calls fn for every annotation segment stored on record and
+// its members, with the segment's record-rooted target path. It assumes the
+// annotations are well-formed (checkShape).
+func forEachAnnotation(record Record, fn func(path SourcePath, annotation Annotation) error) error {
+	visit := func(envelope Record, envelopePath SourcePath) error {
+		for _, annotation := range envelope.Annotations() {
+			localPath, _ := ParseSourcePath(annotation.Path)
+			if err := fn(envelopePath.Append(localPath...), annotation); err != nil {
+				return err
+			}
 		}
 		return nil
 	}
-	if err := appendEnvelope(record, nil); err != nil {
-		return nil, err
+	if err := visit(record, nil); err != nil {
+		return err
 	}
 	if collection, ok := record.(GroupableRecord); ok {
 		for _, member := range collection.KeyedItems() {
-			if err := appendEnvelope(member, MemberPath(member.Key())); err != nil {
-				return nil, err
+			if err := visit(member, MemberPath(member.Key())); err != nil {
+				return err
 			}
 		}
 	}
-	return states, nil
+	return nil
 }
 
 // evaluateAnnotation determines whether a stored annotation segment applies to
@@ -169,9 +242,7 @@ func checkTargets(record Record) ([]annotationState, error) {
 //
 // It assumes [checkShape] has validated the annotation's form through
 // [checkAnnotations].
-func evaluateAnnotation(record Record, sources *sourceContract, envelopePath SourcePath, annotation Annotation) (annotationState, error) {
-	localPath, _ := ParseSourcePath(annotation.Path)
-	path := envelopePath.Append(localPath...)
+func evaluateAnnotation(record Record, sources *sourceContract, annotation Annotation, path SourcePath) (annotationState, error) {
 	state := annotationState{annotation: annotation, path: path}
 	if len(path) == 0 {
 		state.active = true

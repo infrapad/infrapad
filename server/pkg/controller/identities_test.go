@@ -1,8 +1,8 @@
 package controller_test
 
 // Generated-block identity contract tests: the pure membership matcher and
-// the record-preserving internal write helpers, using the Slack/agent types
-// of the shared fixture. Full persistence round-trips live in the integration tests.
+// child creation, using the Slack/agent types of the shared fixture.
+// Full persistence round-trips live in the integration tests.
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"github.com/infrapad/infrapad/server/pkg/content"
 	"github.com/infrapad/infrapad/server/pkg/controller"
 	"github.com/infrapad/infrapad/server/pkg/extensions/aiagent"
-	"github.com/infrapad/infrapad/server/pkg/extensions/core"
 	"github.com/infrapad/infrapad/server/pkg/extensions/slack"
 	"github.com/infrapad/infrapad/server/pkg/model"
 )
@@ -123,10 +122,9 @@ func TestMembershipMatcher(t *testing.T) {
 	}
 }
 
-// TestGeneratedWriteRejection covers the write boundaries: keyed records
-// required, duplicate identities within a parent's live output (including
-// across content types), illegal identity changes on revisions, and
-// rollback leaving stored revisions unchanged.
+// TestGeneratedWriteRejection covers the child-creation boundaries: keyed
+// records required and duplicate identities within a parent's live output
+// (including across content types), with no writes on rejection.
 func TestGeneratedWriteRejection(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -153,7 +151,7 @@ func TestGeneratedWriteRejection(t *testing.T) {
 	testutil.NoErr(t, err)
 	defer tx.Rollback()
 	convRecord := conversationRecord(t, f.conversationType, "m1", "m2")
-	convBlock, err := ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, thread.BlockNumber, convRecord, "host")
+	_, err = ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, thread.BlockNumber, convRecord, "host")
 	testutil.NoErr(t, err)
 	agent := content.NewKeyedItem(f.agentType, "m3", identityTS, aiagent.Message{Agent: "agent", Text: "message m3"}, nil)
 	_, err = ctrl.CreateChildBlockTx(ctx, tx, doc.Uid, thread.BlockNumber, agent, "host")
@@ -177,45 +175,11 @@ func TestGeneratedWriteRejection(t *testing.T) {
 		tx.Rollback()
 	}
 
-	// Revisions keep the content type and standalone keys.
-	for name, record := range map[string]content.Record{
-		"type change":          content.NewKeyedItem(f.markdownType, "m2", identityTS, core.Markdown{Text: "edited"}, nil),
-		"reference key change": content.NewKeyedItem(f.agentType, "m9", identityTS, aiagent.Message{Agent: "agent", Text: "message m9"}, nil),
-		"sibling collision":    conversationRecord(t, f.conversationType, "m2", "m3"),
-	} {
-		number := convBlock.BlockNumber
-		if name == "reference key change" {
-			number = convBlock.BlockNumber + 1
-		}
-		tx, err := ctrl.BeginHostTx(ctx, doc.Uid)
-		if err != nil {
-			t.Fatalf("begin host tx (%s): %v", name, err)
-		}
-		if _, err := ctrl.AppendGeneratedRevisionTx(ctx, tx, doc.Uid, number, record, "host"); err == nil || !controller.IsInvalidInput(err) {
-			t.Fatalf("%s: expected invalid input, got: %v", name, err)
-		}
-		tx.Rollback()
-	}
-
 	// Rejected operations committed nothing.
 	if got := len(f.store.blocks[doc.Uid]); got != revisionsBefore {
 		t.Fatalf("rejected operations changed stored revisions: %d != %d", got, revisionsBefore)
 	}
 
-	// A collection revision may change membership (and the derived anchor)
-	// while the block number stays stable.
-	revised := conversationRecord(t, f.conversationType, "m2")
-	tx, err = ctrl.BeginHostTx(ctx, doc.Uid)
-	testutil.NoErr(t, err)
-	revision, err := ctrl.AppendGeneratedRevisionTx(ctx, tx, doc.Uid, convBlock.BlockNumber, revised, "host")
-	testutil.NoErr(t, err)
-	testutil.NoErr(t, tx.Commit())
-	if revision.BlockNumber != convBlock.BlockNumber || revision.RevisionNumber != 2 {
-		t.Fatalf("unexpected revision %d/%d", revision.BlockNumber, revision.RevisionNumber)
-	}
-	if keys := memberKeys(t, revision.Record); len(keys) != 1 || keys[0] != "m2" {
-		t.Fatalf("unexpected revised membership: %v", keys)
-	}
 }
 
 // conversationRecord builds a collection record from message keys,

@@ -251,27 +251,25 @@ the same key. Matching additionally requires the same content type: a
 key changing content type does not retain its old block number; a later
 reconciliation retires the old block and allocates new output.
 
-**Writes**: generated children are created and revised only through the
-transaction-scoped host helpers, which take validated full
-`content.Record` values rather than inner-content submissions:
+**Writes**: generated output is reconciled through
+`Controller.ExpandTreeTx` inside a document-locked transaction. The controller
+works with full `content.Record` values rather than inner-content submissions:
 
-- `Controller.CreateChildBlockTx` retains the supplied record as-is, so
-  generated keys, complete memberships, member order, event timestamps,
-  and inner values survive creation.
-- `Controller.AppendGeneratedRevisionTx` appends a revision of a matched
-  live generated block, preserving the immutable parent and content type
-  and the key of a standalone reference, while collection membership (and
-  the derived first-member anchor) may change freely with the block
-  number staying stable.
+- Reconciliation matches and validates the complete final output before
+  writing. Matched blocks preserve their immutable parent, content type,
+  and standalone key; collection membership and the derived anchor may
+  change while the block number stays stable. Changed records follow the
+  shared revision decision (new revision or in-place refresh).
+- Sibling-key uniqueness is checked against the final plan, allowing keys
+  to move between collections without intermediate collisions. Unmatched
+  old output is retired and unmatched new output is created.
+- `Controller.CreateChildBlockTx` also supports individual child creation,
+  retaining the supplied record's keys, membership, order, event timestamps,
+  and inner values. It validates the record and checks keys against the
+  parent's current live direct output before writing.
 
-Both reject, as invalid input and without writing: missing or malformed
-keys, keys colliding with the parent's live direct output (deleted blocks
-are not part of it, so a returning key gets a new block), content-type
-changes, and standalone key changes. Ordinary public writes keep
-submitting inner content only; producers never assign generated keys
-through them. Since collisions are checked against the *live* output, a
-key changing content type must retire the old block before the new
-output is created within the same reconciliation transaction.
+Ordinary public writes keep submitting inner content only; producers never
+assign generated keys through them.
 
 **Membership matching** (`controller.MatchGeneratedOutput`) is a pure
 helper over previous latest blocks and already-formed desired records of
@@ -284,7 +282,7 @@ record, the lower existing block number wins and losers do not fall back
 to another desired record. Deleted blocks are never candidates. The
 matcher returns matches, unmatched desired records, and unmatched old
 blocks; applying them (revisions, fresh block allocation, retirement of
-unmatched output) is owned by the later payload reconciliation.
+unmatched output) is owned by payload reconciliation.
 
 ## Document mutation locking
 

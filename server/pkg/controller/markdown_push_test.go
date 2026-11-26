@@ -9,7 +9,9 @@ import (
 
 	"github.com/infrapad/infrapad/server/internal/testext"
 	"github.com/infrapad/infrapad/server/internal/testutil"
+	"github.com/infrapad/infrapad/server/pkg/content"
 	"github.com/infrapad/infrapad/server/pkg/controller"
+	"github.com/infrapad/infrapad/server/pkg/extensions/core"
 	"github.com/infrapad/infrapad/server/pkg/model"
 )
 
@@ -81,4 +83,87 @@ func TestPushDocumentMarkdownBaselines(t *testing.T) {
 	if len(again.Changes) != 0 || again.Markdown != result.Markdown {
 		t.Fatalf("expected a no-op push, got %+v", again.Changes)
 	}
+}
+
+// Markdown content callbacks must preserve annotations, not rely on the host
+// repairing their output. Test both existing records and empty creation seeds.
+func TestPushDocumentMarkdownCallbackAnnotationRejection(t *testing.T) {
+	highlight := []content.Annotation{{ID: "curation", Action: content.ActionHighlight}}
+	hide := []content.Annotation{{ID: "curation", Action: content.ActionHide}}
+	for _, tc := range []struct {
+		name             string
+		stored, returned []content.Annotation
+		newBlock, header bool
+	}{
+		{name: "body drops annotations", stored: highlight},
+		{name: "body replaces annotations", stored: highlight, returned: hide},
+		{name: "body introduces annotations", returned: highlight},
+		{name: "header drops annotations", stored: highlight, header: true},
+		{name: "new block introduces annotations", returned: highlight, newBlock: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t)
+			ct := &annotationChangingMarkdownType{MarkdownType: f.markdownType, annotations: tc.returned}
+			registry, err := content.NewRegistry([]content.ContentType{ct})
+			testutil.NoErr(t, err)
+			f.registry = registry
+			f.ctrl = controller.New(f.store, registry)
+			doc, err := f.ctrl.CreateDocument(ctx, model.Document{Title: "callback annotations", Blocks: []model.Block{
+				{Type: ct.Name(), Content: []byte(`{"text":"original","extras":{"note":"before"}}`)},
+			}})
+			testutil.NoErr(t, err)
+			annotateLatest(t, f, doc.Uid, 1, tc.stored, nil)
+			exported, err := f.ctrl.ExportDocumentMarkdown(ctx, doc.Uid)
+			testutil.NoErr(t, err)
+			edited := strings.Replace(exported, "\noriginal\n", "\nedited\n", 1)
+			if tc.header {
+				edited = strings.Replace(exported, "note: before", "note: after", 1)
+			}
+			if tc.newBlock {
+				edited = exported + "\n::infrapad_block{block=new type=Core/Markdown}\nadded\n"
+			}
+			if edited == exported {
+				t.Fatal("test did not edit Markdown")
+			}
+			before := len(f.store.blocks[doc.Uid])
+			_, err = f.ctrl.PushDocumentMarkdown(ctx, doc.Uid, edited, "")
+			var pushErr *controller.MarkdownPushError
+			if !errors.As(err, &pushErr) || pushErr.Reason != controller.PushInvalidOutput || !strings.Contains(err.Error(), "update changed the annotations") {
+				t.Fatalf("expected invalid callback output, got %v", err)
+			}
+			if got := len(f.store.blocks[doc.Uid]); got != before {
+				t.Fatalf("rejected push wrote revisions: %d -> %d", before, got)
+			}
+			after, err := f.ctrl.ExportDocumentMarkdown(ctx, doc.Uid)
+			testutil.NoErr(t, err)
+			if after != exported {
+				t.Fatal("rejected push changed stored content")
+			}
+			expectBlockAnnotations(t, f, doc.Uid, 1, tc.stored, nil)
+		})
+	}
+}
+
+// annotationChangingMarkdownType deliberately violates the metadata contract
+// while returning valid content and otherwise unchanged host metadata.
+type annotationChangingMarkdownType struct {
+	*core.MarkdownType
+	annotations []content.Annotation
+}
+
+func (ct *annotationChangingMarkdownType) UpdateMarkdown(existing content.Record, body string) (content.Record, error) {
+	updated, err := ct.MarkdownType.UpdateMarkdown(existing, body)
+	if err != nil {
+		return nil, err
+	}
+	return content.NewItem(updated.ContentType(), updated.Timestamp(), updated.(content.ItemRecord).Content(), ct.annotations), nil
+}
+
+func (ct *annotationChangingMarkdownType) UpdateMarkdownHeader(existing content.Record, fields content.MarkdownFields) (content.Record, error) {
+	updated, err := ct.MarkdownType.UpdateMarkdownHeader(existing, fields)
+	if err != nil {
+		return nil, err
+	}
+	return content.NewItem(updated.ContentType(), updated.Timestamp(), updated.(content.ItemRecord).Content(), ct.annotations), nil
 }

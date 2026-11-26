@@ -1,13 +1,16 @@
 package integration
 
 // Payload reconciliation against the real PostgreSQL store: a
-// cross-primary regrouping commits atomically, and rolling back after a
-// successful reconciliation leaves every revision unchanged.
+// cross-primary regrouping commits atomically and durably carries
+// annotations to every fragment, rolling back after a successful
+// reconciliation leaves every revision unchanged, and an annotation
+// validation failure rejects the whole reconciliation without writes.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +109,11 @@ func TestPayloadReconciliationTransactions(t *testing.T) {
 	if conversation == 0 {
 		t.Fatal("initial payload did not persist the conversation")
 	}
+	k1, k3 := slack.MessageKey(slackMessageTS(slackBase, 0, 0, 0)), slack.MessageKey(slackMessageTS(slackBase, 2, 0, 0))
+	whole := []content.Annotation{{ID: "wb", Action: content.ActionHighlight}}
+	member1 := []content.Annotation{{ID: "m1", Action: content.ActionHighlight}}
+	member3 := []content.Annotation{bodyRange("r3", "message 3", 0, 7)}
+	annotateLatest(t, ctrl, registry, doc.Uid, conversation, whole, map[string][]content.Annotation{k1: member1, k3: member3})
 
 	// Thread 2's late event splits thread 1's conversation: both
 	// primaries' changes commit together.
@@ -124,6 +132,11 @@ func TestPayloadReconciliationTransactions(t *testing.T) {
 	if keys := content.Members(latest.Record); len(keys) != 2 || keys[1].Key() != slack.MessageKey(slackMessageTS(slackBase, 1, 0, 0)) || latest.RevisionNumber != 2 {
 		t.Fatalf("conversation not split atomically: revision %d, %d members", latest.RevisionNumber, len(keys))
 	}
+	// Both fragments durably carry the whole-block segment (same ID);
+	// member segments follow their members.
+	fragment := blockWithMember(t, ctrl, doc.Uid, k3)
+	expectStoredAnnotations(t, latest, whole, map[string][]content.Annotation{k1: member1})
+	expectStoredAnnotations(t, fragment, whole, map[string][]content.Annotation{k3: member3})
 
 	// A successful reconciliation rolled back leaves all revisions
 	// unchanged.
@@ -140,6 +153,97 @@ func TestPayloadReconciliationTransactions(t *testing.T) {
 	for number, count := range before {
 		if after[number] != count {
 			t.Fatalf("rollback changed revisions of block %d: %d -> %d", number, count, after[number])
+		}
+	}
+
+	// Reverting the body would reactivate an outdated range inside an
+	// opposite whole-member hide: the validator rejects the whole
+	// reconciliation (including the new member) before any write.
+	conflicting := map[string][]content.Annotation{k3: {
+		{ID: "hide", Action: content.ActionHide},
+		bodyRange("r3", "message 3 revised", 0, 7),
+	}}
+	annotateLatest(t, ctrl, registry, doc.Uid, fragment.BlockNumber, nil, conflicting)
+	revised := message("3", 2, 0)
+	revised.Text = "message 3 revised"
+	thread, err := ctrl.GetBlock(ctx, doc.Uid, t1.BlockNumber, 0)
+	testutil.NoErr(t, err)
+	payload, err := json.Marshal(slack.Payload{Messages: []slack.SourceMessage{message("1", 0, 0), message("2", 1, 0), revised, message("4", 3, 0)}})
+	testutil.NoErr(t, err)
+	before = revisionCounts()
+	tx, err = ctrl.BeginHostTx(ctx, doc.Uid)
+	testutil.NoErr(t, err)
+	if err := ctrl.ExpandTreeTx(ctx, tx, doc.Uid, thread, payload, "host"); err == nil || !controller.IsInvalidInput(err) {
+		t.Fatalf("expected an annotation validation rejection, got %v", err)
+	}
+	testutil.NoErr(t, tx.Rollback())
+	if after := revisionCounts(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("rejected reconciliation changed revisions: %v -> %v", before, after)
+	}
+}
+
+// annotateLatest replaces the annotations of a block's latest revision in
+// place through the store, standing in for the future mutation API.
+func annotateLatest(t *testing.T, ctrl *controller.Controller, registry *content.Registry, documentUID model.DocumentUID, number model.BlockNumber, envelope []content.Annotation, members map[string][]content.Annotation) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := ctrl.BeginHostTx(ctx, documentUID)
+	testutil.NoErr(t, err)
+	defer tx.Rollback()
+	latest, err := tx.Blocks().Get(ctx, documentUID, number, 0)
+	testutil.NoErr(t, err)
+	record, err := registry.DecodeRecord(latest.Type, latest.SerializedRecord.Data)
+	testutil.NoErr(t, err)
+	var items []content.KeyedRecord
+	for _, member := range content.Members(record) {
+		items = append(items, content.NewKeyedItem(member.ContentType(), member.Key(), member.Timestamp(), member.(content.ItemRecord).Content(), members[member.Key()]))
+	}
+	annotated, err := record.ContentType().(content.GroupableContentType).NewCollection(items, envelope)
+	testutil.NoErr(t, err)
+	testutil.NoErr(t, content.ValidateAnnotations(annotated))
+	data, err := content.EncodeRecord(annotated)
+	testutil.NoErr(t, err)
+	_, err = tx.Blocks().ReplaceLatest(ctx, documentUID, number, latest.RevisionNumber, model.SerializedRecord{Type: latest.Type, Data: data})
+	testutil.NoErr(t, err)
+	testutil.NoErr(t, tx.Commit())
+}
+
+// bodyRange is a range segment on a Slack member body, fingerprinting the
+// given body (active only while the member body equals it).
+func bodyRange(id, body string, start, end int) content.Annotation {
+	return content.Annotation{ID: id, Action: content.ActionHighlight, Path: "/content/body",
+		Range: &content.TextRange{Start: start, End: end, Fingerprint: content.SourceFingerprint(body)}}
+}
+
+// blockWithMember returns the latest live block holding the member key.
+func blockWithMember(t *testing.T, ctrl *controller.Controller, documentUID model.DocumentUID, key string) model.Block {
+	t.Helper()
+	blocks, err := ctrl.ListBlocks(context.Background(), documentUID)
+	testutil.NoErr(t, err)
+	for _, blk := range blocks {
+		for _, member := range content.Members(blk.Record) {
+			if blk.ParentBlockNumber != nil && member.Key() == key {
+				return blk
+			}
+		}
+	}
+	t.Fatalf("no live block holds member %q", key)
+	return model.Block{}
+}
+
+// expectStoredAnnotations checks the envelope and member annotations of a
+// block (members absent from members carry none).
+func expectStoredAnnotations(t *testing.T, blk model.Block, envelope []content.Annotation, members map[string][]content.Annotation) {
+	t.Helper()
+	same := func(got, want []content.Annotation) bool {
+		return (len(got) == 0 && len(want) == 0) || reflect.DeepEqual(got, want)
+	}
+	if !same(blk.Record.Annotations(), envelope) {
+		t.Fatalf("block %d: expected annotations %+v, got %+v", blk.BlockNumber, envelope, blk.Record.Annotations())
+	}
+	for _, member := range content.Members(blk.Record) {
+		if !same(member.Annotations(), members[member.Key()]) {
+			t.Fatalf("block %d member %q: expected annotations %+v, got %+v", blk.BlockNumber, member.Key(), members[member.Key()], member.Annotations())
 		}
 	}
 }

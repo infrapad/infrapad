@@ -106,26 +106,6 @@ func TestProvenanceLifecycle(t *testing.T) {
 		t.Fatalf("rejected updates appended revisions: got %d, want %d", got, revisionsBefore)
 	}
 
-	// A trusted host revision still succeeds and preserves provenance on
-	// the new revision, visible through revision history.
-	reviseTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
-	testutil.NoErr(t, err)
-	defer reviseTx.Rollback()
-	editedRecord := content.NewKeyedItem(f.markdownType, "md:child", at(0), core.Markdown{Text: "child edited"}, nil)
-	_, err = ctrl.AppendGeneratedRevisionTx(ctx, reviseTx, doc.Uid, child.BlockNumber, editedRecord, "host")
-	testutil.NoErr(t, err)
-	testutil.NoErr(t, reviseTx.Commit())
-	history, err := ctrl.ListBlockHistory(ctx, doc.Uid, child.BlockNumber)
-	testutil.NoErr(t, err)
-	if len(history) != 2 {
-		t.Fatalf("expected 2 child revisions, got %d", len(history))
-	}
-	for _, rev := range history {
-		if parentOf(t, rev) != root.BlockNumber {
-			t.Fatalf("revision %d lost provenance: %d", rev.RevisionNumber, parentOf(t, rev))
-		}
-	}
-
 	// Deleting the root atomically appends deletion revisions for the whole
 	// tree, preserving content and parent relationships.
 	deleteTx, err := ctrl.BeginHostTx(ctx, doc.Uid)
@@ -152,6 +132,18 @@ func TestProvenanceLifecycle(t *testing.T) {
 		}
 	}
 
+	// Provenance survives in history as well as the latest revision.
+	history, err := ctrl.ListBlockHistory(ctx, doc.Uid, child.BlockNumber)
+	testutil.NoErr(t, err)
+	if len(history) != 2 {
+		t.Fatalf("expected 2 child revisions, got %d", len(history))
+	}
+	for _, rev := range history {
+		if parentOf(t, rev) != root.BlockNumber {
+			t.Fatalf("revision %d lost provenance: %d", rev.RevisionNumber, parentOf(t, rev))
+		}
+	}
+
 	// Content is preserved on deletion revisions and readable through the
 	// API paths.
 	deletedChild, err := ctrl.GetBlock(ctx, doc.Uid, child.BlockNumber, 0)
@@ -161,7 +153,7 @@ func TestProvenanceLifecycle(t *testing.T) {
 	}
 	view, err := recordContentView(deletedChild)
 	testutil.NoErr(t, err)
-	if view != "child edited" {
+	if view != "child" {
 		t.Fatalf("deletion revision content not preserved: %q", view)
 	}
 

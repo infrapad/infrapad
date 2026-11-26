@@ -114,7 +114,9 @@ checks for them with type assertions.
 - `UpdateMarkdown` receives only the body. It never sees the header and
   doesn't interpret YAML fences in the body. Return
   `content.WithContent(existing, newValue)` so that the type, timestamp, and
-  key are preserved.
+  key are preserved. Both header and body callbacks must also preserve
+  annotations; changing or dropping them is rejected as invalid extension
+  output, including introducing annotations on a new block's empty seed.
 - Neither method may mutate `existing` argument.
 - Without an updater, body edits are rejected (`UNSUPPORTED_EDIT`). Without a
   header capability, header edits are rejected. The alert matcher has an
@@ -266,6 +268,15 @@ eligibility allowlists. Check the mapping in tests with
 `testutil.SourceSpans`. Until the UI supports mappings, the transport calls
 `Presentation.WithoutSources()` to strip metadata from that same presentation;
 remove this temporary adapter when enabling marker-aware rendering.
+
+Extensions never manage annotations. Direct content updates preserve them
+through `WithContent`; Markdown callbacks must preserve them as host metadata
+or the edit is rejected. Expansion/reconciliation carries annotations from
+stored live state, ignoring annotations on returned records: members keep
+theirs by key across regrouping, and a split copies a collection's whole-block
+annotations (same IDs) to every fragment. When a refresh would make an active
+text range outdated, the host appends a new revision even if the
+`RevisionPolicy` asks for an in-place update.
 
 ### Expansion: generated output
 

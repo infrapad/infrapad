@@ -200,17 +200,24 @@ func (c *Controller) planExistingMarkdownBlock(ctx context.Context, tx store.Tx,
 		return nil, reject(PushStaleRevision, latest.Type,
 			fmt.Errorf("block %d edited at revision %d, but the current revision is %d", number, d.Revision, latest.RevisionNumber))
 	}
-	latest.Record = record
+	if err := c.deserializeRecord(&latest); err != nil {
+		return nil, err
+	}
 
 	createdAt, err := originalBlockCreationTime(ctx, tx, uid, latest)
 	if err != nil {
 		return nil, err
 	}
-	updated, err := c.applyMarkdownEdits(record, blk, headerChanged, bodyChanged, createdAt)
+	// Callbacks edit the latest stored envelope and must preserve its metadata,
+	// including annotations; the referenced revision is only the edit baseline.
+	updated, err := c.applyMarkdownEdits(latest.Record, blk, headerChanged, bodyChanged, createdAt)
 	if err != nil {
 		return nil, c.markdownEditError(reject, revision.Type, err)
 	}
-	if content.EqualRecords(updated, record) {
+	if err := content.ValidateAnnotations(updated); err != nil {
+		return nil, reject(PushInvalidContent, revision.Type, err)
+	}
+	if sameRecord(updated, latest.Record) {
 		return nil, nil
 	}
 	newRevision, err := shouldCreateRevision(latest, updated, latest.Status)
@@ -372,7 +379,7 @@ func checkMarkdownHostMetadata(d markdown.Directive, revision model.Block) error
 }
 
 // checkPreservedRecordMetadata rejects extension callbacks that changed
-// host metadata: type association, event timestamp, key, or shape.
+// host metadata: type association, event timestamp, key, shape, or annotations.
 func checkPreservedRecordMetadata(before, after content.Record) error {
 	if after == nil {
 		return fmt.Errorf("update returned no record")
@@ -390,6 +397,9 @@ func checkPreservedRecordMetadata(before, after content.Record) error {
 	afterKeyed, afterOK := after.(content.KeyedRecord)
 	if beforeOK != afterOK || (beforeOK && beforeKeyed.Key() != afterKeyed.Key()) {
 		return fmt.Errorf("update changed the record key")
+	}
+	if !equalAnnotationList(before.Annotations(), after.Annotations()) {
+		return fmt.Errorf("update changed the annotations")
 	}
 	return nil
 }

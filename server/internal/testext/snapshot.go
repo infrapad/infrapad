@@ -9,6 +9,7 @@ package testext
 //     replaced in place when only it changes;
 //   - the name "policy-error" makes the policy fail;
 //   - the Markdown body is the name (editable; data is preserved);
+//   - the presentation maps name and data as annotatable sources;
 //   - payloads replace the primary's data (when given) and emit one keyed
 //     Test/Snapshot child per entry (keyed by its key).
 
@@ -98,6 +99,17 @@ func (*SnapshotType) ShouldCreateRevision(previous, next content.Record) (bool, 
 		return false, errors.New("test policy failure")
 	}
 	return before.ContentValue.Name != after.ContentValue.Name, nil
+}
+
+// Present maps the name and data as annotatable text sources.
+func (*SnapshotType) Present(record content.Record) (content.Presentation, error) {
+	item, err := content.ItemView[Snapshot](record)
+	if err != nil {
+		return content.Presentation{}, err
+	}
+	name := content.Source(content.ContentPath(content.FieldSegment("name"))).Inline(item.ContentValue.Name)
+	data := content.Source(content.ContentPath(content.FieldSegment("data"))).Inline(item.ContentValue.Data)
+	return content.Presentation{Cards: []content.Card{{Markdown: name + "\n\n" + data}}}, nil
 }
 
 // UpdateMarkdown replaces the name, preserving data.
