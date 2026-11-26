@@ -215,6 +215,67 @@ service InfrapadService {
             get: "/v1/{parent=documents/*}/blocks/{block_number}/history"
         };
     }
+
+    // ----- Annotation operations -----
+    //
+    // Annotations are host-owned shared curation stored in the record
+    // envelopes exposed by Block.record ("annotations" on the record
+    // envelope and on collection members). Each operation changes one
+    // segment (or, for RemoveLogicalAnnotation, every segment of one
+    // logical ID) of the latest live records, including generated blocks,
+    // atomically under the document mutation lock. Annotation-only changes
+    // are persisted in place: content and revision numbers are unchanged.
+    // There is no batching. Responses carry the refreshed document captured
+    // within the mutation transaction.
+    //
+    // Failures use google.rpc.ErrorInfo with a stable reason
+    // (INVALID_ANNOTATION, INELIGIBLE_ANNOTATION_TARGET,
+    // CONFLICTING_ANNOTATIONS → InvalidArgument; ANNOTATION_MISMATCH,
+    // STALE_ANNOTATION_SOURCE, DUPLICATE_ANNOTATION → Aborted / HTTP 409;
+    // DOCUMENT_NOT_FOUND, BLOCK_NOT_FOUND, MEMBER_NOT_FOUND → NotFound;
+    // DELETED_BLOCK → FailedPrecondition; ANNOTATION_SOURCES_UNAVAILABLE →
+    // Internal), plus google.rpc.BadRequest field violations where
+    // available, and leave the document unchanged.
+
+    // Adds one annotation segment at a block or collection member. Further
+    // segments of an existing logical ID must share its action across live
+    // blocks. The segment must target the current content: an annotatable
+    // source and, for ranges, the current source fingerprint.
+    rpc CreateAnnotation(CreateAnnotationRequest)
+        returns (CreateAnnotationResponse) {
+        option (google.api.http) = {
+            post: "/v1/{parent=documents/*}/blocks/{block_number}/annotations"
+            body: "*"
+        };
+    }
+    // Replaces the stored segment equal to `expected` with `annotation`,
+    // keeping its logical ID and destination. Other segments sharing the
+    // ID are untouched. A missing or changed expected segment conflicts.
+    rpc EditAnnotation(EditAnnotationRequest) returns (EditAnnotationResponse) {
+        option (google.api.http) = {
+            post: "/v1/{parent=documents/*}/blocks/{block_number}/annotations:edit"
+            body: "*"
+        };
+    }
+    // Removes the stored segment equal to `expected`. Other segments
+    // sharing the ID are untouched. A missing or changed segment conflicts.
+    rpc RemoveAnnotation(RemoveAnnotationRequest)
+        returns (RemoveAnnotationResponse) {
+        option (google.api.http) = {
+            post: "/v1/{parent=documents/*}/blocks/{block_number}/annotations:remove"
+            body: "*"
+        };
+    }
+    // Removes every current segment of a logical annotation ID from all
+    // live blocks of the document (e.g. whole-block copies made when a
+    // collection splits). An absent ID is a successful no-op.
+    rpc RemoveLogicalAnnotation(RemoveLogicalAnnotationRequest)
+        returns (RemoveLogicalAnnotationResponse) {
+        option (google.api.http) = {
+            post: "/v1/{parent=documents/*}/annotations:remove"
+            body: "*"
+        };
+    }
 }
 
 // ----- Document requests / responses -----
@@ -346,3 +407,78 @@ message SubmitBlockPayloadRequest {
 // The complete refreshed document, captured within the submission
 // transaction, with blocks in chronological order.
 message SubmitBlockPayloadResponse { Document document = 1; }
+
+// ----- Annotation requests / responses -----
+
+// One stored annotation segment, as in the record envelopes' "annotations".
+message Annotation {
+    // Logical annotation ID ([A-Za-z0-9._:-]+), shared by its segments.
+    string id = 1 [ (google.api.field_behavior) = REQUIRED ];
+    // "highlight" | "hide"
+    string action = 2 [ (google.api.field_behavior) = REQUIRED ];
+    // Key-aware source path relative to the carrying envelope: empty for
+    // the whole block/member, otherwise below "/content".
+    string path = 3 [ (google.api.field_behavior) = OPTIONAL ];
+    // Restricts the target to part of the source string at `path`.
+    AnnotationRange range = 4 [ (google.api.field_behavior) = OPTIONAL ];
+}
+
+// Half-open UTF-8 byte range [start, end) into the canonical source
+// Markdown, with the fingerprint ("sha256:<hex>") of the complete source.
+message AnnotationRange {
+    int32 start = 1;
+    int32 end = 2;
+    string fingerprint = 3;
+}
+
+message CreateAnnotationRequest {
+    string parent = 1 [
+        (google.api.field_behavior) = REQUIRED,
+        (google.api.resource_reference).type = "infrapad.io/Document"
+    ];
+    int32 block_number = 2 [ (google.api.field_behavior) = REQUIRED ];
+    // Collection member carrying the segment; empty for the record
+    // envelope (whole-block annotations only on collections).
+    string member_key = 3 [ (google.api.field_behavior) = OPTIONAL ];
+    Annotation annotation = 4 [ (google.api.field_behavior) = REQUIRED ];
+}
+
+message CreateAnnotationResponse { Document document = 1; }
+
+message EditAnnotationRequest {
+    string parent = 1 [
+        (google.api.field_behavior) = REQUIRED,
+        (google.api.resource_reference).type = "infrapad.io/Document"
+    ];
+    int32 block_number = 2 [ (google.api.field_behavior) = REQUIRED ];
+    string member_key = 3 [ (google.api.field_behavior) = OPTIONAL ];
+    // The complete currently stored segment.
+    Annotation expected = 4 [ (google.api.field_behavior) = REQUIRED ];
+    // The replacement segment, with the same ID.
+    Annotation annotation = 5 [ (google.api.field_behavior) = REQUIRED ];
+}
+
+message EditAnnotationResponse { Document document = 1; }
+
+message RemoveAnnotationRequest {
+    string parent = 1 [
+        (google.api.field_behavior) = REQUIRED,
+        (google.api.resource_reference).type = "infrapad.io/Document"
+    ];
+    int32 block_number = 2 [ (google.api.field_behavior) = REQUIRED ];
+    string member_key = 3 [ (google.api.field_behavior) = OPTIONAL ];
+    // The complete currently stored segment.
+    Annotation expected = 4 [ (google.api.field_behavior) = REQUIRED ];
+}
+
+message RemoveAnnotationResponse { Document document = 1; }
+
+message RemoveLogicalAnnotationRequest {
+    string parent = 1 [
+        (google.api.field_behavior) = REQUIRED,
+        (google.api.resource_reference).type = "infrapad.io/Document"
+    ];
+    string annotation_id = 2 [ (google.api.field_behavior) = REQUIRED ];
+}
+
+message RemoveLogicalAnnotationResponse { Document document = 1; }

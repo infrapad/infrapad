@@ -7,6 +7,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/infrapad/infrapad/cli/pkg/content"
 	pb "github.com/infrapad/infrapad/proto/gen/go/infrapad/v1alpha1"
@@ -104,4 +105,45 @@ func allScalar(n *yaml.Node) bool {
 		}
 	}
 	return true
+}
+
+// AnnotationColumns returns the default table columns for annotation
+// segment rows (see AnnotationRow).
+func AnnotationColumns() []Column {
+	field := func(m proto.Message, name string) *structpb.Value {
+		return m.(*structpb.Struct).GetFields()[name]
+	}
+	annotation := func(m proto.Message, name string) *structpb.Value {
+		return field(m, "annotation").GetStructValue().GetFields()[name]
+	}
+	return []Column{
+		{Header: "Block", Value: func(m proto.Message) string {
+			return fmt.Sprintf("%d", int64(field(m, "block_number").GetNumberValue()))
+		}},
+		{Header: "Member", Value: func(m proto.Message) string { return field(m, "member_key").GetStringValue() }},
+		{Header: "ID", Value: func(m proto.Message) string { return annotation(m, "id").GetStringValue() }},
+		{Header: "Action", Value: func(m proto.Message) string { return annotation(m, "action").GetStringValue() }},
+		{Header: "Path", Value: func(m proto.Message) string { return annotation(m, "path").GetStringValue() }},
+		{Header: "Range", Value: func(m proto.Message) string {
+			r := annotation(m, "range").GetStructValue()
+			if r == nil {
+				return ""
+			}
+			return fmt.Sprintf("%d-%d", int64(r.GetFields()["start"].GetNumberValue()), int64(r.GetFields()["end"].GetNumberValue()))
+		}},
+		{Header: "Fingerprint", Value: func(m proto.Message) string {
+			return annotation(m, "range").GetStructValue().GetFields()["fingerprint"].GetStringValue()
+		}},
+	}
+}
+
+// AnnotationRow converts a stored annotation segment to a printable row:
+// {"block_number", "member_key", "annotation"}. The "annotation" object is
+// the stored segment verbatim, usable as --expected input.
+func AnnotationRow(segment content.AnnotationSegment) (*structpb.Struct, error) {
+	return structpb.NewStruct(map[string]any{
+		"block_number": segment.BlockNumber,
+		"member_key":   segment.MemberKey,
+		"annotation":   segment.Annotation,
+	})
 }

@@ -9,6 +9,7 @@ package content
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"unicode/utf8"
@@ -64,7 +65,31 @@ type annotationState struct {
 	// additionally require one string with an unchanged fingerprint and
 	// valid UTF-8 byte bounds.
 	active bool
+	// stale marks an inactive range on an eligible source that resolves to
+	// one string whose fingerprint differs from the stored one.
+	stale bool
 }
+
+// Annotation validation failures are annotation-stage *ValidationError
+// values. Hosts classify them with errors.Is against these causes; other
+// annotation-stage failures are malformed annotations or ranges.
+var (
+	// ErrConflictingAnnotations marks candidate states rejected by the
+	// action-consistency, duplicate-target, enclosing-action, or overlap
+	// rules.
+	ErrConflictingAnnotations = errors.New("conflicting annotations")
+	// ErrIneligibleAnnotationTarget marks an introduced segment whose
+	// target is not an eligible, resolvable source of the current content
+	// (see ValidateAnnotationMutation).
+	ErrIneligibleAnnotationTarget = errors.New("ineligible annotation target")
+	// ErrStaleAnnotationSource marks an introduced range whose fingerprint
+	// does not match its current, otherwise eligible source string.
+	ErrStaleAnnotationSource = errors.New("stale annotation source")
+	// ErrAnnotationSources marks a failure to derive the record's source
+	// contract (presentation or source markup failures); validation fails
+	// closed instead of falling back to unchecked targets.
+	ErrAnnotationSources = errors.New("derive annotation sources")
+)
 
 var fingerprintRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -85,19 +110,84 @@ func SourceFingerprint(source string) string {
 //     target (an opposite text action must clear the enclosing annotation);
 //   - overlapping active ranges on the same source, regardless of ID/action.
 //
-// Retained outdated or ineligible annotations are permitted (inactive). Strict
-// input validation for new annotations belongs to the future mutation API.
-// Failures are annotation-stage *ValidationError values.
+// Retained outdated or ineligible annotations are permitted (inactive); strict
+// validation of introduced segments is ValidateAnnotationMutation. Failures
+// are annotation-stage *ValidationError values; conflicts wrap
+// ErrConflictingAnnotations and source-contract failures ErrAnnotationSources.
 func ValidateAnnotations(record Record) error {
 	states, err := checkTargets(record)
 	if err != nil {
 		return err
 	}
+	return checkStateConflicts(record, states)
+}
+
+// ValidateAnnotationMutation is the strict validation of a candidate record
+// produced by one targeted annotation mutation. It applies every
+// ValidateAnnotations rule, deriving the source contract at most once, and
+// additionally requires the introduced segment (added or changed; nil for
+// removals) to be active against current content. introduced must be stored
+// on the envelope identified by memberKey: "" for the record envelope,
+// otherwise the collection member with that key.
+//
+// An inactive introduced segment fails with ErrStaleAnnotationSource when
+// it is a range on an eligible source that resolves to one string with a
+// different fingerprint, and with ErrIneligibleAnnotationTarget otherwise
+// (unmapped, atomic-restricted, unresolvable, ambiguous, or non-string
+// targets). Unchanged retained inactive segments remain permitted.
+func ValidateAnnotationMutation(record Record, memberKey string, introduced *Annotation) error {
+	states, err := checkTargets(record)
+	if err != nil {
+		return err
+	}
+	if introduced != nil {
+		var envelopePath SourcePath
+		if memberKey != "" {
+			envelopePath = MemberPath(memberKey)
+		}
+		localPath, err := ParseSourcePath(introduced.Path)
+		if err != nil {
+			return annotationError(record, envelopePath, "%w", err)
+		}
+		path := envelopePath.Append(localPath...)
+		var state annotationState
+		found := false
+		for _, candidate := range states {
+			if candidate.path.String() == path.String() && sameAnnotation(candidate.annotation, *introduced) {
+				state, found = candidate, true
+				break
+			}
+		}
+		switch {
+		case !found:
+			return annotationError(record, path, "annotation %q is not stored on the candidate", introduced.ID)
+		case state.stale:
+			return annotationError(record, path, "%w: the range fingerprint of annotation %q does not match the current source %q", ErrStaleAnnotationSource, introduced.ID, path)
+		case !state.active:
+			return annotationError(record, path, "%w: annotation %q does not target an annotatable source of the current content", ErrIneligibleAnnotationTarget, introduced.ID)
+		}
+	}
+	return checkStateConflicts(record, states)
+}
+
+// sameAnnotation reports whether two stored segments are identical: the
+// same ID, action, envelope-relative path, and range (including its
+// fingerprint).
+func sameAnnotation(a, b Annotation) bool {
+	if a.ID != b.ID || a.Action != b.Action || a.Path != b.Path || (a.Range == nil) != (b.Range == nil) {
+		return false
+	}
+	return a.Range == nil || *a.Range == *b.Range
+}
+
+// checkStateConflicts applies the candidate-state rules of
+// ValidateAnnotations to evaluated segments.
+func checkStateConflicts(record Record, states []annotationState) error {
 	actions := map[string]AnnotationAction{}
 	for _, state := range states {
 		a := state.annotation
 		if action, seen := actions[a.ID]; seen && action != a.Action {
-			return annotationError(record, state.path, "segments of annotation %q have different actions", a.ID)
+			return annotationError(record, state.path, "%w: segments of annotation %q have different actions", ErrConflictingAnnotations, a.ID)
 		}
 		actions[a.ID] = a.Action
 	}
@@ -110,7 +200,7 @@ func ValidateAnnotations(record Record) error {
 				continue
 			}
 			if err := checkAnnotationPairConflicts(a, b, i < j); err != nil {
-				return annotationError(record, b.path, "%w", err)
+				return annotationError(record, b.path, "%w: %w", ErrConflictingAnnotations, err)
 			}
 		}
 	}
@@ -267,7 +357,11 @@ func evaluateAnnotation(record Record, sources *sourceContract, annotation Annot
 		return state, nil
 	}
 	source, ok := values[0].(string)
-	if !ok || SourceFingerprint(source) != r.Fingerprint {
+	if !ok {
+		return state, nil
+	}
+	if SourceFingerprint(source) != r.Fingerprint {
+		state.stale = true
 		return state, nil
 	}
 	if r.End > len(source) {
@@ -322,7 +416,7 @@ func extractSourceContract(record Record) (*sourceContract, error) {
 	}
 	presentation, err := presenter.Present(record)
 	if err != nil {
-		return nil, fmt.Errorf("derive annotation sources: presentation failed: %w", err)
+		return nil, fmt.Errorf("%w: presentation failed: %w", ErrAnnotationSources, err)
 	}
 	for _, card := range presentation.Cards {
 		texts := []string{card.Markdown}
@@ -335,7 +429,7 @@ func extractSourceContract(record Record) (*sourceContract, error) {
 				err = collectSourceMappings(sc, spans)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("derive annotation sources: %w", err)
+				return nil, fmt.Errorf("%w: %w", ErrAnnotationSources, err)
 			}
 		}
 	}

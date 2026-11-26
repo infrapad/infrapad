@@ -130,6 +130,35 @@ paths:
             $ref: '#/definitions/InfrapadServicePushDocumentMarkdownBody'
       tags:
         - InfrapadService
+  /v1/{parent}/annotations:remove:
+    post:
+      summary: |-
+        Removes every current segment of a logical annotation ID from all
+        live blocks of the document (e.g. whole-block copies made when a
+        collection splits). An absent ID is a successful no-op.
+      operationId: InfrapadService_RemoveLogicalAnnotation
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/v1RemoveLogicalAnnotationResponse'
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/rpcStatus'
+      parameters:
+        - name: parent
+          in: path
+          required: true
+          type: string
+          pattern: documents/[^/]+
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/InfrapadServiceRemoveLogicalAnnotationBody'
+      tags:
+        - InfrapadService
   /v1/{parent}/blocks:
     get:
       operationId: InfrapadService_ListBlocks
@@ -235,6 +264,108 @@ paths:
             $ref: '#/definitions/InfrapadServiceUpdateBlockBody'
       tags:
         - InfrapadService
+  /v1/{parent}/blocks/{blockNumber}/annotations:
+    post:
+      summary: |-
+        Adds one annotation segment at a block or collection member. Further
+        segments of an existing logical ID must share its action across live
+        blocks. The segment must target the current content: an annotatable
+        source and, for ranges, the current source fingerprint.
+      operationId: InfrapadService_CreateAnnotation
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/v1CreateAnnotationResponse'
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/rpcStatus'
+      parameters:
+        - name: parent
+          in: path
+          required: true
+          type: string
+          pattern: documents/[^/]+
+        - name: blockNumber
+          in: path
+          required: true
+          type: integer
+          format: int32
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/InfrapadServiceCreateAnnotationBody'
+      tags:
+        - InfrapadService
+  /v1/{parent}/blocks/{blockNumber}/annotations:edit:
+    post:
+      summary: |-
+        Replaces the stored segment equal to `expected` with `annotation`,
+        keeping its logical ID and destination. Other segments sharing the
+        ID are untouched. A missing or changed expected segment conflicts.
+      operationId: InfrapadService_EditAnnotation
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/v1EditAnnotationResponse'
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/rpcStatus'
+      parameters:
+        - name: parent
+          in: path
+          required: true
+          type: string
+          pattern: documents/[^/]+
+        - name: blockNumber
+          in: path
+          required: true
+          type: integer
+          format: int32
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/InfrapadServiceEditAnnotationBody'
+      tags:
+        - InfrapadService
+  /v1/{parent}/blocks/{blockNumber}/annotations:remove:
+    post:
+      summary: |-
+        Removes the stored segment equal to `expected`. Other segments
+        sharing the ID are untouched. A missing or changed segment conflicts.
+      operationId: InfrapadService_RemoveAnnotation
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/v1RemoveAnnotationResponse'
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/rpcStatus'
+      parameters:
+        - name: parent
+          in: path
+          required: true
+          type: string
+          pattern: documents/[^/]+
+        - name: blockNumber
+          in: path
+          required: true
+          type: integer
+          format: int32
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/InfrapadServiceRemoveAnnotationBody'
+      tags:
+        - InfrapadService
   /v1/{parent}/blocks/{blockNumber}/history:
     get:
       operationId: InfrapadService_ListBlockHistory
@@ -312,6 +443,32 @@ definitions:
         $ref: '#/definitions/v1Block'
     required:
       - block
+  InfrapadServiceCreateAnnotationBody:
+    type: object
+    properties:
+      memberKey:
+        type: string
+        description: |-
+          Collection member carrying the segment; empty for the record
+          envelope (whole-block annotations only on collections).
+      annotation:
+        $ref: '#/definitions/infrapadV1Annotation'
+    required:
+      - annotation
+  InfrapadServiceEditAnnotationBody:
+    type: object
+    properties:
+      memberKey:
+        type: string
+      expected:
+        $ref: '#/definitions/infrapadV1Annotation'
+        description: The complete currently stored segment.
+      annotation:
+        $ref: '#/definitions/infrapadV1Annotation'
+        description: The replacement segment, with the same ID.
+    required:
+      - expected
+      - annotation
   InfrapadServicePushDocumentMarkdownBody:
     type: object
     properties:
@@ -320,6 +477,23 @@ definitions:
         description: The edited InfraPad Markdown document.
     required:
       - markdown
+  InfrapadServiceRemoveAnnotationBody:
+    type: object
+    properties:
+      memberKey:
+        type: string
+      expected:
+        $ref: '#/definitions/infrapadV1Annotation'
+        description: The complete currently stored segment.
+    required:
+      - expected
+  InfrapadServiceRemoveLogicalAnnotationBody:
+    type: object
+    properties:
+      annotationId:
+        type: string
+    required:
+      - annotationId
   InfrapadServiceSubmitBlockPayloadBody:
     type: object
     properties:
@@ -337,6 +511,27 @@ definitions:
         $ref: '#/definitions/v1Block'
     required:
       - block
+  infrapadV1Annotation:
+    type: object
+    properties:
+      id:
+        type: string
+        description: Logical annotation ID ([A-Za-z0-9._:-]+), shared by its segments.
+      action:
+        type: string
+        title: '"highlight" | "hide"'
+      path:
+        type: string
+        description: |-
+          Key-aware source path relative to the carrying envelope: empty for
+          the whole block/member, otherwise below "/content".
+      range:
+        $ref: '#/definitions/v1AnnotationRange'
+        description: Restricts the target to part of the source string at `path`.
+    description: One stored annotation segment, as in the record envelopes' "annotations".
+    required:
+      - id
+      - action
   protobufAny:
     type: object
     properties:
@@ -378,6 +573,20 @@ definitions:
     properties:
       block:
         $ref: '#/definitions/v1Block'
+  v1AnnotationRange:
+    type: object
+    properties:
+      start:
+        type: integer
+        format: int32
+      end:
+        type: integer
+        format: int32
+      fingerprint:
+        type: string
+    description: |-
+      Half-open UTF-8 byte range [start, end) into the canonical source
+      Markdown, with the fingerprint ("sha256:<hex>") of the complete source.
   v1Block:
     type: object
     properties:
@@ -461,6 +670,11 @@ definitions:
     required:
       - type
       - record
+  v1CreateAnnotationResponse:
+    type: object
+    properties:
+      document:
+        $ref: '#/definitions/v1Document'
   v1CreateDocumentRequest:
     type: object
     properties:
@@ -509,6 +723,11 @@ definitions:
     description: Document represents an investigation document.
     required:
       - title
+  v1EditAnnotationResponse:
+    type: object
+    properties:
+      document:
+        $ref: '#/definitions/v1Document'
   v1ExportDocumentMarkdownResponse:
     type: object
     properties:
@@ -573,6 +792,16 @@ definitions:
           type: object
           $ref: '#/definitions/v1MarkdownChange'
         description: Persisted changes in submitted order; empty for a no-op push.
+  v1RemoveAnnotationResponse:
+    type: object
+    properties:
+      document:
+        $ref: '#/definitions/v1Document'
+  v1RemoveLogicalAnnotationResponse:
+    type: object
+    properties:
+      document:
+        $ref: '#/definitions/v1Document'
   v1SubmitBlockPayloadResponse:
     type: object
     properties:

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/infrapad/infrapad/cli/cmd/annotation"
 	"github.com/infrapad/infrapad/cli/cmd/block"
 	"github.com/infrapad/infrapad/cli/cmd/document"
 	"github.com/infrapad/infrapad/cli/cmd/md"
@@ -28,7 +29,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cliutil.APIURL, "api-url", defaultURL, "InfraPad HTTP API URL")
 	rootCmd.PersistentFlags().StringVarP(&cliutil.OutputFormat, "output", "o", "table", "Output format: table, json")
 
-	rootCmd.AddCommand(document.NewCmd(), block.NewCmd(), md.NewCmd())
+	rootCmd.AddCommand(document.NewCmd(), block.NewCmd(), annotation.NewCmd(), md.NewCmd())
 }
 
 // Execute runs the root command.

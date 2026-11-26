@@ -375,6 +375,61 @@ func TestAnnotationValidation(t *testing.T) {
 	}
 }
 
+// TestAnnotationMutationValidation covers strict validation of one introduced
+// segment on top of the shared evaluator: it must be active, while retained
+// inactive segments stay permitted.
+func TestAnnotationMutationValidation(t *testing.T) {
+	_, ct, record := newConversation(t)
+	view, err := CollectionView[msg](record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := view.Items[0].ContentValue.Body
+	hl := func(id, path string, r *TextRange) Annotation {
+		return Annotation{ID: id, Action: ActionHighlight, Path: path, Range: r}
+	}
+	retained := hl("old", "/content/note", nil) // unmapped: inactive
+	attachment := "/content/attachments/@url:b"
+	for name, tc := range map[string]struct {
+		opts       presentOpts
+		introduced Annotation
+		others     []Annotation
+		want       error
+	}{
+		"mapped range":                {introduced: hl("r", "/content/body", rangeOn(body, "middle"))},
+		"whole atomic attachment":     {introduced: hl("a", attachment, nil)},
+		"unmapped field":              {introduced: hl("n", "/content/note", nil), want: ErrIneligibleAnnotationTarget},
+		"atomic descendant":           {introduced: hl("d", attachment+"/details", nil), want: ErrIneligibleAnnotationTarget},
+		"range on atomic source":      {opts: presentOpts{atomicBody: true}, introduced: hl("r", "/content/body", rangeOn(body, "middle")), want: ErrIneligibleAnnotationTarget},
+		"stale range":                 {introduced: hl("r", "/content/body", rangeOn("older body", "older")), want: ErrStaleAnnotationSource},
+		"overlap with existing range": {introduced: hl("r", "/content/body", rangeOn(body, "middle")), others: []Annotation{hl("o", "/content/body", rangeOn(body, "first middle"))}, want: ErrConflictingAnnotations},
+		"presentation failure":        {opts: presentOpts{err: errors.New("boom")}, introduced: hl("a", attachment, nil), want: ErrAnnotationSources},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ct.opts = tc.opts
+			defer func() { ct.opts = presentOpts{} }()
+			m1 := append([]Annotation{retained, tc.introduced}, tc.others...)
+			candidate, err := NewCollection[msg](ct, []KeyedRecord{
+				NewKeyedItem(ct, "m1", ts, view.Items[0].ContentValue, m1),
+				NewKeyedItem(ct, "m2", ts, view.Items[1].ContentValue, nil),
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = ValidateAnnotationMutation(candidate, "m1", &tc.introduced)
+			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			// Without an introduced segment (removals), only the shared rules apply.
+			if tc.want == ErrIneligibleAnnotationTarget || tc.want == ErrStaleAnnotationSource {
+				if err := ValidateAnnotationMutation(candidate, "m1", nil); err != nil {
+					t.Fatalf("retained inactive segments rejected: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestAnnotationSourceDerivation(t *testing.T) {
 	_, ct, record := newConversation(t)
 	view, err := CollectionView[msg](record)

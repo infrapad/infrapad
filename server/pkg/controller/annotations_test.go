@@ -2,10 +2,12 @@ package controller_test
 
 // Annotation lifecycle: stored curation carried through content updates,
 // revision protection of active partial ranges, and regrouping. Annotations
-// are seeded directly in the store, as no mutation API exists yet.
+// are seeded directly in the store; mutation operations are exercised in the
+// regrouping scenario and annotation_mutations_test.go.
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -163,6 +165,33 @@ func TestAnnotationLifecycleRegrouping(t *testing.T) {
 	}
 	expectAnnotations(t, rev1.Record, whole)
 
+	// Split copies share the logical ID: local segment operations leave the
+	// sibling untouched, a local action edit cannot diverge from it, and
+	// logical removal acts on every live copy.
+	at5, at7 := controller.AnnotationDestination{BlockNumber: 5}, controller.AnnotationDestination{BlockNumber: 7}
+	_, err = f.ctrl.EditAnnotation(ctx, doc.Uid, at5, whole[0], content.Annotation{ID: "wb", Action: content.ActionHide})
+	var rejected *controller.AnnotationError
+	if !errors.As(err, &rejected) || rejected.Reason != controller.AnnotationConflicting {
+		t.Fatalf("expected a cross-block action conflict, got %v", err)
+	}
+	_, err = f.ctrl.RemoveAnnotation(ctx, doc.Uid, at5, whole[0])
+	testutil.NoErr(t, err)
+	expectBlockAnnotations(t, f, doc.Uid, 5, nil, map[string][]content.Annotation{k4: member4})
+	expectBlockAnnotations(t, f, doc.Uid, 7, whole, map[string][]content.Annotation{k5: member5})
+	_, err = f.ctrl.CreateAnnotation(ctx, doc.Uid, at5, whole[0])
+	testutil.NoErr(t, err)
+	_, err = f.ctrl.RemoveLogicalAnnotation(ctx, doc.Uid, "wb")
+	testutil.NoErr(t, err)
+	expectBlockAnnotations(t, f, doc.Uid, 5, nil, map[string][]content.Annotation{k4: member4})
+	expectBlockAnnotations(t, f, doc.Uid, 7, nil, map[string][]content.Annotation{k5: member5})
+	for _, at := range []controller.AnnotationDestination{at5, at7} {
+		_, err = f.ctrl.CreateAnnotation(ctx, doc.Uid, at, whole[0])
+		testutil.NoErr(t, err)
+	}
+	expectBlockAnnotations(t, f, doc.Uid, 5, whole, map[string][]content.Annotation{k4: member4})
+	// Annotation-only writes kept the generated revisions in place.
+	expectBlockRevision(t, f, doc.Uid, 7, 1)
+
 	// Removing the separator keeps the boundary; a compatible new member
 	// extends the preceding annotated group and receives the whole-block
 	// segment, but no member segments.
@@ -201,7 +230,7 @@ func TestAnnotationLifecycleRegrouping(t *testing.T) {
 }
 
 // annotateLatest replaces the annotations of a block's latest revision in
-// place, standing in for the future annotation mutation API.
+// place, seeding arbitrary curation without the mutation operations.
 func annotateLatest(t *testing.T, f *fixture, documentUID model.DocumentUID, number model.BlockNumber, envelope []content.Annotation, members map[string][]content.Annotation) {
 	t.Helper()
 	ctx := context.Background()

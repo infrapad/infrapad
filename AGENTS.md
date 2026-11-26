@@ -16,3 +16,6 @@ Order functions from high-level entry points to lower-level helpers and implemen
 ## Coding Tips
 
 When writring multi-line strings, use `utils.Dedent` from "github.com/infrapad/infrapad/server/internal/utils".
+
+There is no such a thing as file-local scope. Whan naming a constant, function or variable,
+always consider if the name is specific enough in the context of the package.

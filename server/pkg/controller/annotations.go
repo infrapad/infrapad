@@ -4,7 +4,8 @@ package controller
 // writes. Direct updates preserve annotations through WithContent; Markdown
 // callbacks must preserve them as host metadata. Reconciliation carries them
 // from pre-update live state, ignoring annotations returned by expanders.
-// Explicit annotation mutations are separate operations.
+// Explicit annotation mutations are separate operations
+// (annotation_mutations.go).
 //
 // Completed candidates are validated with content.ValidateAnnotations next
 // to record validation, before persistence. Revision decisions

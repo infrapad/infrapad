@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"log/slog"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/infrapad/infrapad/proto/gen/go/infrapad/v1alpha1"
 	"github.com/infrapad/infrapad/server/pkg/content"
+	"github.com/infrapad/infrapad/server/pkg/controller"
 	"github.com/infrapad/infrapad/server/pkg/model"
 )
 
@@ -153,6 +157,28 @@ func blockFromProto(b *pb.Block) (model.Block, error) {
 			return model.Block{}, fmt.Errorf("encode block record: %w", err)
 		}
 		out.PublicRecord = data
+	}
+	return out, nil
+}
+
+func annotationDestination(blockNumber int32, memberKey string) controller.AnnotationDestination {
+	return controller.AnnotationDestination{BlockNumber: model.BlockNumber(blockNumber), MemberKey: memberKey}
+}
+
+// annotationFromProto converts a submitted annotation segment to its stored
+// representation. A missing segment is invalid; the controller validates
+// the segment's form and target.
+func annotationFromProto(field string, a *pb.Annotation) (content.Annotation, error) {
+	if a == nil {
+		return content.Annotation{}, withDetails(
+			status.New(codes.InvalidArgument, fmt.Sprintf("%s is required", field)),
+			&errdetails.ErrorInfo{Reason: string(controller.AnnotationInvalid), Domain: errorDomain},
+			&errdetails.BadRequest{FieldViolations: []*errdetails.BadRequest_FieldViolation{{Field: field, Description: "required"}}},
+		)
+	}
+	out := content.Annotation{ID: a.GetId(), Action: content.AnnotationAction(a.GetAction()), Path: a.GetPath()}
+	if r := a.GetRange(); r != nil {
+		out.Range = &content.TextRange{Start: int(r.GetStart()), End: int(r.GetEnd()), Fingerprint: r.GetFingerprint()}
 	}
 	return out, nil
 }

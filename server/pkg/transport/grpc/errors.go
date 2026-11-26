@@ -35,6 +35,10 @@ func rpcError(op string, err error) error {
 	if errors.As(err, &push) {
 		return markdownPushError(op, push)
 	}
+	var annotation *controller.AnnotationError
+	if errors.As(err, &annotation) {
+		return annotationError(op, annotation)
+	}
 	if controller.IsForbiddenEdit(err) {
 		return status.Errorf(codes.PermissionDenied, "%s: %v", op, err)
 	}
@@ -156,6 +160,58 @@ func markdownPushError(op string, e *controller.MarkdownPushError) error {
 	if validation := e.Validation(); validation != nil {
 		metadata["validation_stage"] = string(validation.Stage)
 		details = append(details, badRequest(validation, fmt.Sprintf("markdown.blocks.%d.content", e.BlockIndex)))
+	}
+	details = append([]protoadapt.MessageV1{&errdetails.ErrorInfo{
+		Reason:   string(e.Reason),
+		Domain:   errorDomain,
+		Metadata: metadata,
+	}}, details...)
+	return withDetails(status.New(code, fmt.Sprintf("%s: %v", op, e)), details...)
+}
+
+// annotationCodes maps annotation mutation rejection reasons to gRPC codes.
+// Unmapped reasons are treated as internal failures.
+var annotationCodes = map[controller.AnnotationReason]codes.Code{
+	controller.AnnotationInvalid:            codes.InvalidArgument,
+	controller.AnnotationIneligibleTarget:   codes.InvalidArgument,
+	controller.AnnotationConflicting:        codes.InvalidArgument,
+	controller.AnnotationMismatch:           codes.Aborted,
+	controller.AnnotationStaleSource:        codes.Aborted,
+	controller.AnnotationDuplicate:          codes.Aborted,
+	controller.AnnotationDocumentNotFound:   codes.NotFound,
+	controller.AnnotationBlockNotFound:      codes.NotFound,
+	controller.AnnotationMemberNotFound:     codes.NotFound,
+	controller.AnnotationDeletedBlock:       codes.FailedPrecondition,
+	controller.AnnotationSourcesUnavailable: codes.Internal,
+}
+
+// annotationError builds the status of a rejected annotation mutation:
+// google.rpc.ErrorInfo with the stable reason and target context, plus
+// google.rpc.BadRequest field violations from a wrapped validation error.
+func annotationError(op string, e *controller.AnnotationError) error {
+	code, ok := annotationCodes[e.Reason]
+	if !ok {
+		code = codes.Internal
+	}
+	metadata := map[string]string{"document": "documents/" + string(e.DocumentUID)}
+	if e.BlockNumber > 0 {
+		metadata["block_number"] = strconv.Itoa(int(e.BlockNumber))
+	}
+	if e.MemberKey != "" {
+		metadata["member_key"] = e.MemberKey
+	}
+	if e.AnnotationID != "" {
+		metadata["annotation_id"] = e.AnnotationID
+	}
+	var details []protoadapt.MessageV1
+	if validation := e.Validation(); validation != nil {
+		metadata["validation_stage"] = string(validation.Stage)
+		if len(validation.Location) > 0 {
+			metadata["location"] = validation.Location.String()
+		}
+		if code == codes.InvalidArgument {
+			details = append(details, badRequest(validation, "annotation"))
+		}
 	}
 	details = append([]protoadapt.MessageV1{&errdetails.ErrorInfo{
 		Reason:   string(e.Reason),

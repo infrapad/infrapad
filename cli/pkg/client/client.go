@@ -235,6 +235,90 @@ func (c *Client) ListBlockHistory(ctx context.Context, parent string, blockNumbe
 	return response.GetBlocks(), nil
 }
 
+// CreateAnnotation adds one annotation segment at a block or collection
+// member (empty memberKey for the record envelope) and returns the
+// refreshed document.
+func (c *Client) CreateAnnotation(ctx context.Context, parent string, blockNumber int32, memberKey string, annotation *pb.Annotation) (*pb.Document, error) {
+	id, err := documentID(parent)
+	if err != nil {
+		return nil, fmt.Errorf("create annotation: %w", err)
+	}
+	request := &pb.CreateAnnotationRequest{
+		Parent:      "documents/" + id,
+		BlockNumber: blockNumber,
+		MemberKey:   memberKey,
+		Annotation:  annotation,
+	}
+	response := &pb.CreateAnnotationResponse{}
+	route := []string{"v1", "documents", id, "blocks", strconv.FormatInt(int64(blockNumber), 10), "annotations"}
+	if err := c.do(ctx, "create annotation", http.MethodPost, route, request, response); err != nil {
+		return nil, err
+	}
+	return response.GetDocument(), nil
+}
+
+// EditAnnotation replaces the stored segment equal to expected with
+// annotation and returns the refreshed document.
+func (c *Client) EditAnnotation(ctx context.Context, parent string, blockNumber int32, memberKey string, expected, annotation *pb.Annotation) (*pb.Document, error) {
+	id, err := documentID(parent)
+	if err != nil {
+		return nil, fmt.Errorf("edit annotation: %w", err)
+	}
+	request := &pb.EditAnnotationRequest{
+		Parent:      "documents/" + id,
+		BlockNumber: blockNumber,
+		MemberKey:   memberKey,
+		Expected:    expected,
+		Annotation:  annotation,
+	}
+	response := &pb.EditAnnotationResponse{}
+	route := []string{"v1", "documents", id, "blocks", strconv.FormatInt(int64(blockNumber), 10), "annotations:edit"}
+	if err := c.do(ctx, "edit annotation", http.MethodPost, route, request, response); err != nil {
+		return nil, err
+	}
+	return response.GetDocument(), nil
+}
+
+// RemoveAnnotation removes the stored segment equal to expected and returns
+// the refreshed document.
+func (c *Client) RemoveAnnotation(ctx context.Context, parent string, blockNumber int32, memberKey string, expected *pb.Annotation) (*pb.Document, error) {
+	id, err := documentID(parent)
+	if err != nil {
+		return nil, fmt.Errorf("remove annotation: %w", err)
+	}
+	request := &pb.RemoveAnnotationRequest{
+		Parent:      "documents/" + id,
+		BlockNumber: blockNumber,
+		MemberKey:   memberKey,
+		Expected:    expected,
+	}
+	response := &pb.RemoveAnnotationResponse{}
+	route := []string{"v1", "documents", id, "blocks", strconv.FormatInt(int64(blockNumber), 10), "annotations:remove"}
+	if err := c.do(ctx, "remove annotation", http.MethodPost, route, request, response); err != nil {
+		return nil, err
+	}
+	return response.GetDocument(), nil
+}
+
+// RemoveLogicalAnnotation removes every segment of a logical annotation ID
+// from the document's live blocks and returns the refreshed document.
+func (c *Client) RemoveLogicalAnnotation(ctx context.Context, parent, annotationID string) (*pb.Document, error) {
+	id, err := documentID(parent)
+	if err != nil {
+		return nil, fmt.Errorf("remove annotation: %w", err)
+	}
+	request := &pb.RemoveLogicalAnnotationRequest{
+		Parent:       "documents/" + id,
+		AnnotationId: annotationID,
+	}
+	response := &pb.RemoveLogicalAnnotationResponse{}
+	route := []string{"v1", "documents", id, "annotations:remove"}
+	if err := c.do(ctx, "remove annotation", http.MethodPost, route, request, response); err != nil {
+		return nil, err
+	}
+	return response.GetDocument(), nil
+}
+
 func documentID(name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("document name must not be empty")

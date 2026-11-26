@@ -19,17 +19,21 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	InfrapadService_CreateDocument_FullMethodName         = "/infrapad.v1.InfrapadService/CreateDocument"
-	InfrapadService_GetDocument_FullMethodName            = "/infrapad.v1.InfrapadService/GetDocument"
-	InfrapadService_ListDocuments_FullMethodName          = "/infrapad.v1.InfrapadService/ListDocuments"
-	InfrapadService_ExportDocumentMarkdown_FullMethodName = "/infrapad.v1.InfrapadService/ExportDocumentMarkdown"
-	InfrapadService_PushDocumentMarkdown_FullMethodName   = "/infrapad.v1.InfrapadService/PushDocumentMarkdown"
-	InfrapadService_AddBlock_FullMethodName               = "/infrapad.v1.InfrapadService/AddBlock"
-	InfrapadService_UpdateBlock_FullMethodName            = "/infrapad.v1.InfrapadService/UpdateBlock"
-	InfrapadService_GetBlock_FullMethodName               = "/infrapad.v1.InfrapadService/GetBlock"
-	InfrapadService_ListBlocks_FullMethodName             = "/infrapad.v1.InfrapadService/ListBlocks"
-	InfrapadService_SubmitBlockPayload_FullMethodName     = "/infrapad.v1.InfrapadService/SubmitBlockPayload"
-	InfrapadService_ListBlockHistory_FullMethodName       = "/infrapad.v1.InfrapadService/ListBlockHistory"
+	InfrapadService_CreateDocument_FullMethodName          = "/infrapad.v1.InfrapadService/CreateDocument"
+	InfrapadService_GetDocument_FullMethodName             = "/infrapad.v1.InfrapadService/GetDocument"
+	InfrapadService_ListDocuments_FullMethodName           = "/infrapad.v1.InfrapadService/ListDocuments"
+	InfrapadService_ExportDocumentMarkdown_FullMethodName  = "/infrapad.v1.InfrapadService/ExportDocumentMarkdown"
+	InfrapadService_PushDocumentMarkdown_FullMethodName    = "/infrapad.v1.InfrapadService/PushDocumentMarkdown"
+	InfrapadService_AddBlock_FullMethodName                = "/infrapad.v1.InfrapadService/AddBlock"
+	InfrapadService_UpdateBlock_FullMethodName             = "/infrapad.v1.InfrapadService/UpdateBlock"
+	InfrapadService_GetBlock_FullMethodName                = "/infrapad.v1.InfrapadService/GetBlock"
+	InfrapadService_ListBlocks_FullMethodName              = "/infrapad.v1.InfrapadService/ListBlocks"
+	InfrapadService_SubmitBlockPayload_FullMethodName      = "/infrapad.v1.InfrapadService/SubmitBlockPayload"
+	InfrapadService_ListBlockHistory_FullMethodName        = "/infrapad.v1.InfrapadService/ListBlockHistory"
+	InfrapadService_CreateAnnotation_FullMethodName        = "/infrapad.v1.InfrapadService/CreateAnnotation"
+	InfrapadService_EditAnnotation_FullMethodName          = "/infrapad.v1.InfrapadService/EditAnnotation"
+	InfrapadService_RemoveAnnotation_FullMethodName        = "/infrapad.v1.InfrapadService/RemoveAnnotation"
+	InfrapadService_RemoveLogicalAnnotation_FullMethodName = "/infrapad.v1.InfrapadService/RemoveLogicalAnnotation"
 )
 
 // InfrapadServiceClient is the client API for InfrapadService service.
@@ -82,6 +86,22 @@ type InfrapadServiceClient interface {
 	// violations where available) and leave the document unchanged.
 	SubmitBlockPayload(ctx context.Context, in *SubmitBlockPayloadRequest, opts ...grpc.CallOption) (*SubmitBlockPayloadResponse, error)
 	ListBlockHistory(ctx context.Context, in *ListBlockHistoryRequest, opts ...grpc.CallOption) (*ListBlockHistoryResponse, error)
+	// Adds one annotation segment at a block or collection member. Further
+	// segments of an existing logical ID must share its action across live
+	// blocks. The segment must target the current content: an annotatable
+	// source and, for ranges, the current source fingerprint.
+	CreateAnnotation(ctx context.Context, in *CreateAnnotationRequest, opts ...grpc.CallOption) (*CreateAnnotationResponse, error)
+	// Replaces the stored segment equal to `expected` with `annotation`,
+	// keeping its logical ID and destination. Other segments sharing the
+	// ID are untouched. A missing or changed expected segment conflicts.
+	EditAnnotation(ctx context.Context, in *EditAnnotationRequest, opts ...grpc.CallOption) (*EditAnnotationResponse, error)
+	// Removes the stored segment equal to `expected`. Other segments
+	// sharing the ID are untouched. A missing or changed segment conflicts.
+	RemoveAnnotation(ctx context.Context, in *RemoveAnnotationRequest, opts ...grpc.CallOption) (*RemoveAnnotationResponse, error)
+	// Removes every current segment of a logical annotation ID from all
+	// live blocks of the document (e.g. whole-block copies made when a
+	// collection splits). An absent ID is a successful no-op.
+	RemoveLogicalAnnotation(ctx context.Context, in *RemoveLogicalAnnotationRequest, opts ...grpc.CallOption) (*RemoveLogicalAnnotationResponse, error)
 }
 
 type infrapadServiceClient struct {
@@ -202,6 +222,46 @@ func (c *infrapadServiceClient) ListBlockHistory(ctx context.Context, in *ListBl
 	return out, nil
 }
 
+func (c *infrapadServiceClient) CreateAnnotation(ctx context.Context, in *CreateAnnotationRequest, opts ...grpc.CallOption) (*CreateAnnotationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateAnnotationResponse)
+	err := c.cc.Invoke(ctx, InfrapadService_CreateAnnotation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *infrapadServiceClient) EditAnnotation(ctx context.Context, in *EditAnnotationRequest, opts ...grpc.CallOption) (*EditAnnotationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EditAnnotationResponse)
+	err := c.cc.Invoke(ctx, InfrapadService_EditAnnotation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *infrapadServiceClient) RemoveAnnotation(ctx context.Context, in *RemoveAnnotationRequest, opts ...grpc.CallOption) (*RemoveAnnotationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveAnnotationResponse)
+	err := c.cc.Invoke(ctx, InfrapadService_RemoveAnnotation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *infrapadServiceClient) RemoveLogicalAnnotation(ctx context.Context, in *RemoveLogicalAnnotationRequest, opts ...grpc.CallOption) (*RemoveLogicalAnnotationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveLogicalAnnotationResponse)
+	err := c.cc.Invoke(ctx, InfrapadService_RemoveLogicalAnnotation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // InfrapadServiceServer is the server API for InfrapadService service.
 // All implementations must embed UnimplementedInfrapadServiceServer
 // for forward compatibility.
@@ -252,6 +312,22 @@ type InfrapadServiceServer interface {
 	// violations where available) and leave the document unchanged.
 	SubmitBlockPayload(context.Context, *SubmitBlockPayloadRequest) (*SubmitBlockPayloadResponse, error)
 	ListBlockHistory(context.Context, *ListBlockHistoryRequest) (*ListBlockHistoryResponse, error)
+	// Adds one annotation segment at a block or collection member. Further
+	// segments of an existing logical ID must share its action across live
+	// blocks. The segment must target the current content: an annotatable
+	// source and, for ranges, the current source fingerprint.
+	CreateAnnotation(context.Context, *CreateAnnotationRequest) (*CreateAnnotationResponse, error)
+	// Replaces the stored segment equal to `expected` with `annotation`,
+	// keeping its logical ID and destination. Other segments sharing the
+	// ID are untouched. A missing or changed expected segment conflicts.
+	EditAnnotation(context.Context, *EditAnnotationRequest) (*EditAnnotationResponse, error)
+	// Removes the stored segment equal to `expected`. Other segments
+	// sharing the ID are untouched. A missing or changed segment conflicts.
+	RemoveAnnotation(context.Context, *RemoveAnnotationRequest) (*RemoveAnnotationResponse, error)
+	// Removes every current segment of a logical annotation ID from all
+	// live blocks of the document (e.g. whole-block copies made when a
+	// collection splits). An absent ID is a successful no-op.
+	RemoveLogicalAnnotation(context.Context, *RemoveLogicalAnnotationRequest) (*RemoveLogicalAnnotationResponse, error)
 	mustEmbedUnimplementedInfrapadServiceServer()
 }
 
@@ -294,6 +370,18 @@ func (UnimplementedInfrapadServiceServer) SubmitBlockPayload(context.Context, *S
 }
 func (UnimplementedInfrapadServiceServer) ListBlockHistory(context.Context, *ListBlockHistoryRequest) (*ListBlockHistoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListBlockHistory not implemented")
+}
+func (UnimplementedInfrapadServiceServer) CreateAnnotation(context.Context, *CreateAnnotationRequest) (*CreateAnnotationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateAnnotation not implemented")
+}
+func (UnimplementedInfrapadServiceServer) EditAnnotation(context.Context, *EditAnnotationRequest) (*EditAnnotationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EditAnnotation not implemented")
+}
+func (UnimplementedInfrapadServiceServer) RemoveAnnotation(context.Context, *RemoveAnnotationRequest) (*RemoveAnnotationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveAnnotation not implemented")
+}
+func (UnimplementedInfrapadServiceServer) RemoveLogicalAnnotation(context.Context, *RemoveLogicalAnnotationRequest) (*RemoveLogicalAnnotationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveLogicalAnnotation not implemented")
 }
 func (UnimplementedInfrapadServiceServer) mustEmbedUnimplementedInfrapadServiceServer() {}
 func (UnimplementedInfrapadServiceServer) testEmbeddedByValue()                         {}
@@ -514,6 +602,78 @@ func _InfrapadService_ListBlockHistory_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InfrapadService_CreateAnnotation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateAnnotationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InfrapadServiceServer).CreateAnnotation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InfrapadService_CreateAnnotation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InfrapadServiceServer).CreateAnnotation(ctx, req.(*CreateAnnotationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InfrapadService_EditAnnotation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EditAnnotationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InfrapadServiceServer).EditAnnotation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InfrapadService_EditAnnotation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InfrapadServiceServer).EditAnnotation(ctx, req.(*EditAnnotationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InfrapadService_RemoveAnnotation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveAnnotationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InfrapadServiceServer).RemoveAnnotation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InfrapadService_RemoveAnnotation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InfrapadServiceServer).RemoveAnnotation(ctx, req.(*RemoveAnnotationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InfrapadService_RemoveLogicalAnnotation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveLogicalAnnotationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InfrapadServiceServer).RemoveLogicalAnnotation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InfrapadService_RemoveLogicalAnnotation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InfrapadServiceServer).RemoveLogicalAnnotation(ctx, req.(*RemoveLogicalAnnotationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // InfrapadService_ServiceDesc is the grpc.ServiceDesc for InfrapadService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -564,6 +724,22 @@ var InfrapadService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListBlockHistory",
 			Handler:    _InfrapadService_ListBlockHistory_Handler,
+		},
+		{
+			MethodName: "CreateAnnotation",
+			Handler:    _InfrapadService_CreateAnnotation_Handler,
+		},
+		{
+			MethodName: "EditAnnotation",
+			Handler:    _InfrapadService_EditAnnotation_Handler,
+		},
+		{
+			MethodName: "RemoveAnnotation",
+			Handler:    _InfrapadService_RemoveAnnotation_Handler,
+		},
+		{
+			MethodName: "RemoveLogicalAnnotation",
+			Handler:    _InfrapadService_RemoveLogicalAnnotation_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

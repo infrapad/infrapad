@@ -250,3 +250,84 @@ func (s *Server) SubmitBlockPayload(ctx context.Context, req *pb.SubmitBlockPayl
 	}
 	return &pb.SubmitBlockPayloadResponse{Document: out}, nil
 }
+
+// ---------------------------------------------------------------------------
+// Annotation RPCs
+// ---------------------------------------------------------------------------
+
+// CreateAnnotation adds one annotation segment and returns the refreshed
+// document captured within the mutation transaction.
+func (s *Server) CreateAnnotation(ctx context.Context, req *pb.CreateAnnotationRequest) (*pb.CreateAnnotationResponse, error) {
+	documentUID := documentUIDFromParent(req.GetParent())
+	annotation, err := annotationFromProto("annotation", req.GetAnnotation())
+	if err != nil {
+		return nil, err
+	}
+	doc, err := s.ctrl.CreateAnnotation(ctx, documentUID, annotationDestination(req.GetBlockNumber(), req.GetMemberKey()), annotation)
+	if err != nil {
+		return nil, rpcError("create annotation", err)
+	}
+	out, err := documentToProto(doc)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "create annotation: %v", err)
+	}
+	return &pb.CreateAnnotationResponse{Document: out}, nil
+}
+
+// EditAnnotation replaces one expected annotation segment and returns the
+// refreshed document captured within the mutation transaction.
+func (s *Server) EditAnnotation(ctx context.Context, req *pb.EditAnnotationRequest) (*pb.EditAnnotationResponse, error) {
+	documentUID := documentUIDFromParent(req.GetParent())
+	expected, err := annotationFromProto("expected", req.GetExpected())
+	if err != nil {
+		return nil, err
+	}
+	replacement, err := annotationFromProto("annotation", req.GetAnnotation())
+	if err != nil {
+		return nil, err
+	}
+	doc, err := s.ctrl.EditAnnotation(ctx, documentUID, annotationDestination(req.GetBlockNumber(), req.GetMemberKey()), expected, replacement)
+	if err != nil {
+		return nil, rpcError("edit annotation", err)
+	}
+	out, err := documentToProto(doc)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "edit annotation: %v", err)
+	}
+	return &pb.EditAnnotationResponse{Document: out}, nil
+}
+
+// RemoveAnnotation removes one expected annotation segment and returns the
+// refreshed document captured within the mutation transaction.
+func (s *Server) RemoveAnnotation(ctx context.Context, req *pb.RemoveAnnotationRequest) (*pb.RemoveAnnotationResponse, error) {
+	documentUID := documentUIDFromParent(req.GetParent())
+	expected, err := annotationFromProto("expected", req.GetExpected())
+	if err != nil {
+		return nil, err
+	}
+	doc, err := s.ctrl.RemoveAnnotation(ctx, documentUID, annotationDestination(req.GetBlockNumber(), req.GetMemberKey()), expected)
+	if err != nil {
+		return nil, rpcError("remove annotation", err)
+	}
+	out, err := documentToProto(doc)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "remove annotation: %v", err)
+	}
+	return &pb.RemoveAnnotationResponse{Document: out}, nil
+}
+
+// RemoveLogicalAnnotation removes every segment of a logical annotation ID
+// from the document's live blocks and returns the refreshed document
+// captured within the mutation transaction.
+func (s *Server) RemoveLogicalAnnotation(ctx context.Context, req *pb.RemoveLogicalAnnotationRequest) (*pb.RemoveLogicalAnnotationResponse, error) {
+	documentUID := documentUIDFromParent(req.GetParent())
+	doc, err := s.ctrl.RemoveLogicalAnnotation(ctx, documentUID, req.GetAnnotationId())
+	if err != nil {
+		return nil, rpcError("remove logical annotation", err)
+	}
+	out, err := documentToProto(doc)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "remove logical annotation: %v", err)
+	}
+	return &pb.RemoveLogicalAnnotationResponse{Document: out}, nil
+}

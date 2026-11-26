@@ -45,3 +45,44 @@ func FromContent(content map[string]any) (*structpb.Struct, error) {
 	}
 	return record, nil
 }
+
+// AnnotationSegment is one stored annotation segment read from a block's
+// record envelope, with its carrying location.
+type AnnotationSegment struct {
+	BlockNumber int32
+	// MemberKey is the carrying collection member, empty for the record
+	// envelope.
+	MemberKey string
+	// Annotation is the stored segment, verbatim ({id, action, path?,
+	// range?}).
+	Annotation map[string]any
+}
+
+// Annotations returns the stored annotation segments of the block's record
+// envelope followed by those of its collection members, in stored order.
+// The envelopes are read as exposed; no activity is inferred.
+func Annotations(b *pb.Block) []AnnotationSegment {
+	if b.GetRecord() == nil {
+		return nil
+	}
+	record := b.GetRecord().AsMap()
+	segments := envelopeAnnotations(b.GetBlockNumber(), "", record)
+	items, _ := record["items"].([]any)
+	for _, item := range items {
+		member, _ := item.(map[string]any)
+		key, _ := member["key"].(string)
+		segments = append(segments, envelopeAnnotations(b.GetBlockNumber(), key, member)...)
+	}
+	return segments
+}
+
+func envelopeAnnotations(blockNumber int32, memberKey string, envelope map[string]any) []AnnotationSegment {
+	annotations, _ := envelope["annotations"].([]any)
+	var out []AnnotationSegment
+	for _, a := range annotations {
+		if annotation, ok := a.(map[string]any); ok {
+			out = append(out, AnnotationSegment{BlockNumber: blockNumber, MemberKey: memberKey, Annotation: annotation})
+		}
+	}
+	return out
+}
