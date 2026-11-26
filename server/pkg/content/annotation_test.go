@@ -24,7 +24,7 @@ type msg struct {
 }
 
 // conversationType is a groupable test type with keyed nested attachments. Its
-// presentation maps whole members, bodies, and atomic attachments (not notes),
+// presentation maps whole members, non-empty bodies, and atomic attachments (not notes),
 // adjusted by opts; presents counts presentation derivations.
 type conversationType struct {
 	TypedMarkdownRenderer[GroupableCollection[msg]]
@@ -61,7 +61,10 @@ func (c *conversationType) Present(record Record) (Presentation, error) {
 		key := item.Key()
 		body := Source(MemberContentPath(key, FieldSegment("body")))
 		body.Atomic = c.opts.atomicBody
-		member := wrap(body, item.ContentValue.Body)
+		member := item.ContentValue.Body
+		if member != "" { // empty bodies are unmapped: content-driven eligibility
+			member = wrap(body, member)
+		}
 		for _, attachment := range item.ContentValue.Attachments {
 			path := MemberContentPath(key, FieldSegment("attachments"), KeySegment(attachment.Key))
 			details := attachment.Details
@@ -513,51 +516,81 @@ func TestSourceMarkup(t *testing.T) {
 	}
 }
 
-// TestAnnotationsRequireRevision covers lifecycle revision protection: only an
-// active range whose carried source no longer matches requires a revision.
-func TestAnnotationsRequireRevision(t *testing.T) {
+// TestPruneAnnotations covers content-write pruning: segments that no longer
+// apply to the candidate are removed, applicable ones are retained unchanged,
+// and candidate errors are never resolved by pruning.
+func TestPruneAnnotations(t *testing.T) {
 	_, ct, record := newConversation(t)
 	view, err := CollectionView[msg](record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := view.Items[0].ContentValue.Body
-	active := Annotation{ID: "r", Action: ActionHighlight, Path: "/content/body", Range: rangeOn(body, "middle")}
-	outdated := Annotation{ID: "o", Action: ActionHighlight, Path: "/content/body", Range: rangeOn("older body", "older")}
-	whole := Annotation{ID: "w", Action: ActionHighlight, Path: "/content/body"}
-	build := func(m1Body, m2Body string, m1 []Annotation) Record {
+	first, second := view.Items[0].ContentValue, view.Items[1].ContentValue
+	body := first.Body
+	middle := Annotation{ID: "r", Action: ActionHighlight, Path: "/content/body", Range: rangeOn(body, "middle")}
+	wholeBody := Annotation{ID: "w", Action: ActionHighlight, Path: "/content/body"}
+	attachmentB := Annotation{ID: "a", Action: ActionHighlight, Path: "/content/attachments/@url:b"}
+	neighbor := Annotation{ID: "r", Action: ActionHighlight, Path: "/content/body", Range: rangeOn(second.Body, "kůň")}
+	block := []Annotation{{ID: "b", Action: ActionHighlight}}
+	build := func(m1 msg, m1Annotations, m2Annotations []Annotation) Record {
 		t.Helper()
-		first, second := view.Items[0].ContentValue, view.Items[1].ContentValue
-		first.Body, second.Body = m1Body, m2Body
 		candidate, err := NewCollection[msg](ct, []KeyedRecord{
-			NewKeyedItem(ct, "m1", ts, first, m1),
-			NewKeyedItem(ct, "m2", ts, second, nil),
-		}, nil)
+			NewKeyedItem(ct, "m1", ts, m1, m1Annotations),
+			NewKeyedItem(ct, "m2", ts, second, m2Annotations),
+		}, block)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return candidate
 	}
-	m2Body := view.Items[1].ContentValue.Body
+	changed, withoutB, empty := first, first, first
+	changed.Body = "Example: first changed last"
+	withoutB.Attachments = first.Attachments[:2]
+	empty.Body = ""
 	for _, tc := range []struct {
-		name        string
-		annotations []Annotation
-		m1Body      string
-		m2Body      string
-		want        bool
+		name   string
+		m1     msg
+		m1Want []Annotation
 	}{
-		{"active range loses its source", []Annotation{active}, "changed", m2Body, true},
-		{"unchanged source", []Annotation{active}, body, "neighbor changed", false},
-		{"already inactive range", []Annotation{outdated}, "changed", m2Body, false},
-		{"whole source survives", []Annotation{whole}, "changed", m2Body, false},
+		{"unchanged content keeps everything", first, []Annotation{middle, wholeBody, attachmentB}},
+		{"changed range source", changed, []Annotation{wholeBody, attachmentB}},
+		{"disappearing whole target", withoutB, []Annotation{middle, wholeBody}},
+		{"content-driven eligibility loss", empty, []Annotation{attachmentB}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			previous := build(body, m2Body, tc.annotations)
-			next := build(tc.m1Body, tc.m2Body, tc.annotations)
-			got, err := AnnotationsRequireRevision(previous, next)
-			if err != nil || got != tc.want {
-				t.Fatalf("got %t (%v), want %t", got, err, tc.want)
+			candidate := build(tc.m1, []Annotation{middle, wholeBody, attachmentB}, []Annotation{neighbor})
+			got, pruned, err := PruneAnnotations(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pruned != (len(tc.m1Want) < 3) {
+				t.Fatalf("pruned %t", pruned)
+			}
+			if !pruned && got != candidate {
+				t.Fatal("unpruned candidate was rebuilt")
+			}
+			if !EqualRecords(got, candidate) {
+				t.Fatal("pruning changed the content")
+			}
+			members := got.(GroupableRecord).KeyedItems()
+			// The block segment and the shared-ID segment on the unchanged
+			// neighbor survive independently.
+			if !reflect.DeepEqual(got.Annotations(), block) || !reflect.DeepEqual(members[1].Annotations(), []Annotation{neighbor}) {
+				t.Fatalf("unexpected retained annotations %+v / %+v", got.Annotations(), members[1].Annotations())
+			}
+			if m1 := members[0].Annotations(); !(len(m1) == 0 && len(tc.m1Want) == 0) && !reflect.DeepEqual(m1, tc.m1Want) {
+				t.Fatalf("expected %+v, got %+v", tc.m1Want, m1)
 			}
 		})
+	}
+
+	// Conflicts among applicable segments are errors, not pruned away.
+	conflicting := build(first, []Annotation{{ID: "h", Action: ActionHide, Path: "/content/body"}, middle}, nil)
+	if _, _, err := PruneAnnotations(conflicting); err == nil || !errors.Is(err, ErrConflictingAnnotations) {
+		t.Fatalf("expected a conflict, got %v", err)
+	}
+	ct.opts.err = errors.New("boom")
+	if _, _, err := PruneAnnotations(build(changed, []Annotation{middle}, nil)); err == nil || !errors.Is(err, ErrAnnotationSources) {
+		t.Fatalf("expected a source-contract failure, got %v", err)
 	}
 }

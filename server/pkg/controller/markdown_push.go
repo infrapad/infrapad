@@ -60,7 +60,8 @@ type MarkdownPushResult struct {
 //     (type, author, parent, timestamp) cannot be edited.
 //   - Changed headers are applied (UpdateMarkdownHeader) before changed
 //     bodies (UpdateMarkdown); results identical to the stored record
-//     create no revision.
+//     create no revision. Callbacks must preserve annotations; the host
+//     then prunes those that no longer apply (prepareRecordWrite).
 //   - `block=new` sections are created in submitted order from an empty
 //     typed seed of a standalone type.
 //
@@ -214,17 +215,22 @@ func (c *Controller) planExistingMarkdownBlock(ctx context.Context, tx store.Tx,
 	if err != nil {
 		return nil, c.markdownEditError(reject, revision.Type, err)
 	}
-	if err := content.ValidateAnnotations(updated); err != nil {
-		return nil, reject(PushInvalidContent, revision.Type, err)
-	}
 	if sameRecord(updated, latest.Record) {
 		return nil, nil
 	}
-	newRevision, err := shouldCreateRevision(latest, updated, latest.Status)
-	if err != nil {
+	// Host pruning of inherited annotations follows the callback metadata
+	// check above: callbacks never remove annotations themselves.
+	write, ok, err := prepareRecordWrite(latest, updated, latest.Status)
+	var validation *content.ValidationError
+	switch {
+	case errors.As(err, &validation) && validation.Stage == content.StageAnnotation:
+		return nil, reject(PushInvalidContent, revision.Type, err)
+	case err != nil:
 		return nil, reject(PushInvalidOutput, revision.Type, err)
+	case !ok:
+		return nil, nil
 	}
-	return &markdownPlan{latest: &latest, record: updated, newRevision: newRevision}, nil
+	return &markdownPlan{latest: &latest, record: write.record, newRevision: write.newRevision}, nil
 }
 
 func (c *Controller) planNewMarkdownBlock(uid model.DocumentUID, blk markdown.Block, now time.Time) (*markdownPlan, error) {

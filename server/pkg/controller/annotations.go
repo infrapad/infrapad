@@ -7,11 +7,13 @@ package controller
 // Explicit annotation mutations are separate operations
 // (annotation_mutations.go).
 //
-// Completed candidates are validated with content.ValidateAnnotations next
-// to record validation, before persistence. Revision decisions
-// (revisions.go) keep annotation-only changes in place and force a new
-// revision when an active partial range loses its source
-// (content.AnnotationsRequireRevision).
+// Completed candidates are prepared before persistence by the shared
+// content-save preparation (prepareRecordWrite in revisions.go): annotations
+// are validated and those that no longer apply are pruned
+// (content.PruneAnnotations), so the current revision carries only applicable
+// annotations. Pruning forces a new revision, keeping the removed segments
+// with their evidence on the previous one; annotation-only changes stay in
+// place.
 //
 // Reconciliation (reconciliation.go) carries member annotations by
 // (immediate parent, content type, member key) from live blocks only, and

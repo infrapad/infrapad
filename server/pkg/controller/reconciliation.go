@@ -30,11 +30,12 @@ package controller
 //     live block holding their key, and every group with surviving
 //     members of an old collection receives a copy of that collection's
 //     whole-block annotations (same logical IDs), so a split copies them
-//     to all fragments. Entirely new groups start without any.
+//     to all fragments. Entirely new groups start without any. Validation
+//     prunes carried annotations that no longer apply to the final records.
 //  4. Application of the validated final plan: retirements, record
 //     revisions (only for semantically changed records; content types
-//     with a revision policy may replace the latest revision in place,
-//     decided during validation), then creations
+//     with a revision policy may replace the latest revision in place
+//     unless annotations were pruned, decided during validation), then creations
 //     in planner order, parent-first for new references. Sibling-key
 //     uniqueness is checked against the complete final plan, so
 //     membership may move between blocks without intermediate revisions.
@@ -506,21 +507,27 @@ func groupEvents(events []planEvent, wholeBlockAnnotations map[model.BlockNumber
 // ---------------------------------------------------------------------------
 
 // validatePlan checks every record that will be written and sibling-key
-// uniqueness against the complete final plan, and decides how changed
-// records are persisted (revision policies), before any write.
+// uniqueness against the complete final plan, and prepares the changed
+// records before any write: inherited annotations that no longer apply are
+// pruned, and revision decisions account for the pruning
+// (prepareRecordWrite). Revisions left unchanged by pruning are dropped.
 func (c *Controller) validatePlan(p *reconcilePlan) error {
 	if p.primaryChanged {
-		if err := c.validateCandidate(p.primaryRecord); err != nil {
+		if err := c.registry.ValidateRecord(p.primaryRecord); err != nil {
 			return fmt.Errorf("block %d: %w", p.primary.BlockNumber, err)
 		}
-		newRevision, err := shouldCreateRevision(p.primary, p.primaryRecord, p.primary.Status)
+		write, ok, err := prepareRecordWrite(p.primary, p.primaryRecord, p.primary.Status)
 		if err != nil {
 			return err
 		}
-		p.primaryNewRevision = newRevision
+		p.primaryChanged = ok
+		if ok {
+			p.primaryRecord, p.primaryNewRevision = write.record, write.newRevision
+		}
 	}
+	revisions := p.revisions[:0]
 	for n := range p.revisions {
-		rev := &p.revisions[n]
+		rev := p.revisions[n]
 		if err := checkGeneratedRecord(rev.record); err != nil {
 			return err
 		}
@@ -530,22 +537,33 @@ func (c *Controller) validatePlan(p *reconcilePlan) error {
 		if err := checkIdentityChange(rev.block.Record, rev.record, rev.block.BlockNumber); err != nil {
 			return err
 		}
-		if err := c.validateCandidate(rev.record); err != nil {
+		if err := c.registry.ValidateRecord(rev.record); err != nil {
 			return fmt.Errorf("block %d: %w", rev.block.BlockNumber, err)
 		}
-		newRevision, err := shouldCreateRevision(rev.block, rev.record, rev.block.Status)
+		write, ok, err := prepareRecordWrite(rev.block, rev.record, rev.block.Status)
 		if err != nil {
 			return err
 		}
-		rev.newRevision = newRevision
+		if ok {
+			revisions = append(revisions, plannedRevision{block: rev.block, record: write.record, newRevision: write.newRevision})
+		}
 	}
-	for _, creation := range p.creations {
+	p.revisions = revisions
+	// New blocks (including split fragments) have no previous snapshot to
+	// preserve: only the pruning applies.
+	for n := range p.creations {
+		creation := &p.creations[n]
 		if err := checkGeneratedRecord(creation.record); err != nil {
 			return err
 		}
-		if err := c.validateCandidate(creation.record); err != nil {
+		if err := c.registry.ValidateRecord(creation.record); err != nil {
 			return fmt.Errorf("new output of block %d: %w", creation.parent, err)
 		}
+		record, _, err := content.PruneAnnotations(creation.record)
+		if err != nil {
+			return fmt.Errorf("new output of block %d: %w", creation.parent, err)
+		}
+		creation.record = record
 	}
 	for parent, records := range p.final {
 		seen := map[string]bool{}

@@ -3,8 +3,9 @@ package integration
 // Payload reconciliation against the real PostgreSQL store: a
 // cross-primary regrouping commits atomically and durably carries
 // annotations to every fragment, rolling back after a successful
-// reconciliation leaves every revision unchanged, and an annotation
-// validation failure rejects the whole reconciliation without writes.
+// reconciliation leaves every revision unchanged, a changed body prunes its
+// range from the new revision only, and an annotation validation failure
+// rejects the whole reconciliation without writes.
 
 import (
 	"context"
@@ -156,8 +157,24 @@ func TestPayloadReconciliationTransactions(t *testing.T) {
 		}
 	}
 
-	// Reverting the body would reactivate an outdated range inside an
-	// opposite whole-member hide: the validator rejects the whole
+	// A changed body durably prunes its member's range from a new revision
+	// of the fragment; the previous revision keeps it with its evidence.
+	changed := message("3", 2, 0)
+	changed.Text = "message 3 changed"
+	tx, _ = reconcile(t1, message("1", 0, 0), message("2", 1, 0), changed)
+	testutil.NoErr(t, tx.Commit())
+	pruned, err := ctrl.GetBlock(ctx, doc.Uid, fragment.BlockNumber, 0)
+	testutil.NoErr(t, err)
+	if pruned.RevisionNumber != fragment.RevisionNumber+1 {
+		t.Fatalf("expected a new fragment revision, got %d", pruned.RevisionNumber)
+	}
+	expectStoredAnnotations(t, pruned, whole, nil)
+	previous, err := ctrl.GetBlock(ctx, doc.Uid, fragment.BlockNumber, fragment.RevisionNumber)
+	testutil.NoErr(t, err)
+	expectStoredAnnotations(t, previous, whole, map[string][]content.Annotation{k3: member3})
+
+	// Revising the body would reactivate a retained inactive range (seeded
+	// directly) inside an opposite whole-member hide: the validator rejects the whole
 	// reconciliation (including the new member) before any write.
 	conflicting := map[string][]content.Annotation{k3: {
 		{ID: "hide", Action: content.ActionHide},

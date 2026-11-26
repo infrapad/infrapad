@@ -1,7 +1,8 @@
 package controller_test
 
 // Annotation lifecycle: stored curation carried through content updates,
-// revision protection of active partial ranges, and regrouping. Annotations
+// pruning of segments that no longer apply (kept on the previous revision),
+// and regrouping. Annotations
 // are seeded directly in the store; mutation operations are exercised in the
 // regrouping scenario and annotation_mutations_test.go.
 
@@ -20,7 +21,7 @@ import (
 	"github.com/infrapad/infrapad/server/pkg/model"
 )
 
-func TestAnnotationLifecycleRevisionProtection(t *testing.T) {
+func TestAnnotationLifecyclePruning(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	doc, err := f.ctrl.CreateDocument(ctx, model.Document{Title: "annotations"})
@@ -34,56 +35,60 @@ func TestAnnotationLifecycleRevisionProtection(t *testing.T) {
 	}
 	// A whole-source target, a range on the unchanged name, and a range on
 	// the refreshed data.
-	stored := []content.Annotation{
-		{ID: "data", Action: content.ActionHighlight, Path: "/content/data"},
-		{ID: "nr", Action: content.ActionHighlight, Path: "/content/name",
-			Range: &content.TextRange{Start: 0, End: 2, Fingerprint: content.SourceFingerprint("Alpha")}},
-		snapshotRange("r", content.ActionHighlight, "alpha beta", 0, 5),
-	}
+	whole := content.Annotation{ID: "data", Action: content.ActionHighlight, Path: "/content/data"}
+	nameRange := content.Annotation{ID: "nr", Action: content.ActionHighlight, Path: "/content/name",
+		Range: &content.TextRange{Start: 0, End: 2, Fingerprint: content.SourceFingerprint("Alpha")}}
+	stored := []content.Annotation{whole, nameRange, snapshotRange("r", content.ActionHighlight, "alpha beta", 0, 5)}
 	annotateLatest(t, f, doc.Uid, number, stored, nil)
 
 	// Identical content is a no-op.
 	testutil.NoErr(t, update("alpha beta"))
 	expectBlockRevision(t, f, doc.Uid, number, 1)
 
-	// The active range loses its source: a new revision despite the
-	// in-place policy, retaining the evidence and the (now outdated) range.
+	// The range loses its source: it is pruned from a new revision despite
+	// the in-place policy, while revision 1 keeps it with its evidence.
 	testutil.NoErr(t, update("alpha gamma"))
-	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 2).Record, stored)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 2).Record, []content.Annotation{whole, nameRange})
 	rev1, err := f.ctrl.GetBlock(ctx, doc.Uid, number, 1)
 	testutil.NoErr(t, err)
 	expectSnapshotData(t, rev1, "alpha beta")
 	expectAnnotations(t, rev1.Record, stored)
 
-	// Already inactive (and the name range unaffected): further refreshes
-	// stay in place.
+	// Nothing invalidated (the whole source survives): further refreshes
+	// stay in place, and reverting does not resurrect the pruned range.
 	testutil.NoErr(t, update("delta"))
+	testutil.NoErr(t, update("alpha beta"))
 	latest := expectBlockRevision(t, f, doc.Uid, number, 2)
-	expectSnapshotData(t, latest, "delta")
-	expectAnnotations(t, latest.Record, stored)
+	expectSnapshotData(t, latest, "alpha beta")
+	expectAnnotations(t, latest.Record, []content.Annotation{whole, nameRange})
 
-	// Reverting would reactivate the range inside an opposite whole-source
-	// hide: the existing validator rejects the candidate without a write.
+	// A retained inactive range (seeded directly) that the update would
+	// reactivate inside an opposite whole-source hide: the candidate is
+	// rejected without a write instead of being pruned.
 	conflicting := []content.Annotation{
 		{ID: "hide", Action: content.ActionHide, Path: "/content/data"},
-		snapshotRange("r", content.ActionHighlight, "alpha beta", 0, 5),
+		snapshotRange("x", content.ActionHighlight, "alpha gamma", 0, 5),
 	}
 	annotateLatest(t, f, doc.Uid, number, conflicting, nil)
-	if err := update("alpha beta"); err == nil || !controller.IsInvalidInput(err) {
+	if err := update("alpha gamma"); err == nil || !controller.IsInvalidInput(err) {
 		t.Fatalf("expected an annotation validation error, got %v", err)
 	}
-	expectSnapshotData(t, expectBlockRevision(t, f, doc.Uid, number, 2), "delta")
-	annotateLatest(t, f, doc.Uid, number, stored, nil)
+	expectSnapshotData(t, expectBlockRevision(t, f, doc.Uid, number, 2), "alpha beta")
+	annotateLatest(t, f, doc.Uid, number, []content.Annotation{whole, nameRange}, nil)
 
-	// Markdown content edits keep the latest curation.
+	// Markdown content edits keep the latest curation, pruning the name
+	// range whose source changed.
 	exported, err := f.ctrl.ExportDocumentMarkdown(ctx, doc.Uid)
 	testutil.NoErr(t, err)
 	_, err = f.ctrl.PushDocumentMarkdown(ctx, doc.Uid, strings.Replace(exported, "\nAlpha\n", "\nBeta\n", 1), "")
 	testutil.NoErr(t, err)
-	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 3).Record, stored)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 3).Record, []content.Annotation{whole})
+	rev2, err := f.ctrl.GetBlock(ctx, doc.Uid, number, 2)
+	testutil.NoErr(t, err)
+	expectAnnotations(t, rev2.Record, []content.Annotation{whole, nameRange})
 
 	// Generated output is reconstructed without annotations by the expander;
-	// stored curation is inherited, and the same protection applies.
+	// stored curation is inherited and pruned the same way.
 	submit := func(childData string) {
 		t.Helper()
 		_, err := f.ctrl.SubmitBlockPayload(ctx, doc.Uid, number, []byte(`{"children":[{"key":"k","name":"x","data":"`+childData+`"}]}`), "host")
@@ -91,19 +96,20 @@ func TestAnnotationLifecycleRevisionProtection(t *testing.T) {
 	}
 	submit("one two")
 	child := childByKey(t, f, doc.Uid, number, "k")
-	childAnnotations := []content.Annotation{
-		{ID: "block", Action: content.ActionHighlight},
-		snapshotRange("cr", content.ActionHighlight, "one two", 4, 7),
-	}
+	block := content.Annotation{ID: "block", Action: content.ActionHighlight}
+	childAnnotations := []content.Annotation{block, snapshotRange("cr", content.ActionHighlight, "one two", 4, 7)}
 	annotateLatest(t, f, doc.Uid, child.BlockNumber, childAnnotations, nil)
 	submit("one two")
 	expectBlockRevision(t, f, doc.Uid, child.BlockNumber, 1)
 	submit("one three")
-	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, child.BlockNumber, 2).Record, childAnnotations)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, child.BlockNumber, 2).Record, []content.Annotation{block})
+	childRev1, err := f.ctrl.GetBlock(ctx, doc.Uid, child.BlockNumber, 1)
+	testutil.NoErr(t, err)
+	expectAnnotations(t, childRev1.Record, childAnnotations)
 	submit("four")
-	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, child.BlockNumber, 2).Record, childAnnotations)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, child.BlockNumber, 2).Record, []content.Annotation{block})
 	// The primary kept its own curation through the refreshes.
-	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 3).Record, stored)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 3).Record, []content.Annotation{whole})
 }
 
 func TestAnnotationLifecycleRegrouping(t *testing.T) {
@@ -208,11 +214,22 @@ func TestAnnotationLifecycleRegrouping(t *testing.T) {
 	expectBlockAnnotations(t, f, doc.Uid, 5, whole, map[string][]content.Annotation{k4: member4})
 	expectBlockAnnotations(t, f, doc.Uid, 7, whole, map[string][]content.Annotation{k5: member5})
 
-	// A changed body retains its member's range (now outdated).
+	// A changed body prunes its member's range from a new revision; the
+	// previous revision keeps it.
 	changed := m4
 	changed.Text = "message 4 edited"
+	previous, err := f.ctrl.GetBlock(ctx, doc.Uid, 5, 0)
+	testutil.NoErr(t, err)
 	reconcile(t1, m1, m3, changed, m4b, m5)
-	expectBlockAnnotations(t, f, doc.Uid, 5, whole, map[string][]content.Annotation{k4: member4})
+	expectBlockAnnotations(t, f, doc.Uid, 5, whole, nil)
+	if pruned := expectBlockRevision(t, f, doc.Uid, 5, previous.RevisionNumber+1); len(content.Members(pruned.Record)) != 2 {
+		t.Fatal("unexpected members after the body change")
+	}
+	kept, err := f.ctrl.GetBlock(ctx, doc.Uid, 5, previous.RevisionNumber)
+	testutil.NoErr(t, err)
+	if members := content.Members(kept.Record); !reflect.DeepEqual(members[0].Annotations(), member4) {
+		t.Fatalf("previous revision lost the pruned range: %+v", members[0].Annotations())
+	}
 
 	// Removed members do not resurrect their annotations when returning.
 	reconcile(t1, m1, m3, m4b)
@@ -227,6 +244,35 @@ func TestAnnotationLifecycleRegrouping(t *testing.T) {
 			t.Fatalf("expected the returning members to join block 5, got %v", keys)
 		}
 	}
+
+	// A new separator splits block 5 while m5's body changes: the new
+	// fragment receives the whole-block segment, but m5's range is pruned.
+	annotateLatest(t, f, doc.Uid, 5, whole, map[string][]content.Annotation{k5: {bodyRange(t, f, doc.Uid, 5, k5, "r5", 0, 7)}})
+	changed5 := m5
+	changed5.Text = "message 5 edited"
+	reconcile(t1, m1, m3, m4, m4b, sourceMessage("3", 3, 50, "investigation-agent"), changed5)
+	fragment := blockWithMember(t, f, doc.Uid, k5)
+	if fragment.BlockNumber == 5 || fragment.RevisionNumber != 1 {
+		t.Fatalf("expected m5 in a new fragment, got block %d revision %d", fragment.BlockNumber, fragment.RevisionNumber)
+	}
+	expectBlockAnnotations(t, f, doc.Uid, fragment.BlockNumber, whole, nil)
+	expectBlockAnnotations(t, f, doc.Uid, 5, whole, nil)
+}
+
+// blockWithMember returns the latest live block holding the member key.
+func blockWithMember(t *testing.T, f *fixture, documentUID model.DocumentUID, key string) model.Block {
+	t.Helper()
+	blocks, err := f.ctrl.ListBlocks(context.Background(), documentUID)
+	testutil.NoErr(t, err)
+	for _, blk := range blocks {
+		for _, member := range content.Members(blk.Record) {
+			if member.Key() == key {
+				return blk
+			}
+		}
+	}
+	t.Fatalf("no live block holds member %q", key)
+	return model.Block{}
 }
 
 // annotateLatest replaces the annotations of a block's latest revision in

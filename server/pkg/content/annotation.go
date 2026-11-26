@@ -54,9 +54,11 @@ type TextRange struct {
 // validation compare segments from different carrying envelopes for overlap
 // and whole-block/member/source containment; stored paths stay envelope-relative.
 //
-// Inactive segments remain stored but do not participate in overlap or nesting
-// checks. Shared-ID action consistency is checked even for inactive segments.
-// This derived state is neither persisted nor a mutation or public read API.
+// Inactive segments do not participate in overlap or nesting checks; content
+// writes prune them (PruneAnnotations), while validation of other candidates
+// tolerates them. Shared-ID action consistency is checked even for inactive
+// segments. This derived state is neither persisted nor a mutation or public
+// read API.
 type annotationState struct {
 	annotation Annotation
 	path       SourcePath
@@ -110,8 +112,9 @@ func SourceFingerprint(source string) string {
 //     target (an opposite text action must clear the enclosing annotation);
 //   - overlapping active ranges on the same source, regardless of ID/action.
 //
-// Retained outdated or ineligible annotations are permitted (inactive); strict
-// validation of introduced segments is ValidateAnnotationMutation. Failures
+// Retained outdated or ineligible annotations are permitted (inactive); content
+// writes remove them with PruneAnnotations instead, and strict validation of
+// introduced segments is ValidateAnnotationMutation. Failures
 // are annotation-stage *ValidationError values; conflicts wrap
 // ErrConflictingAnnotations and source-contract failures ErrAnnotationSources.
 func ValidateAnnotations(record Record) error {
@@ -207,63 +210,84 @@ func checkStateConflicts(record Record, states []annotationState) error {
 	return nil
 }
 
-// AnnotationsRequireRevision is the lifecycle revision-protection check for
-// replacing the stored previous record with next, which carries the inherited
-// annotations. It reports whether a partial-range segment active on previous
-// is carried on next but its source no longer matches there: the string
-// changed, disappeared, became non-string, or became ambiguous. Hosts then
-// append a new revision instead of refreshing in place, so the annotated
-// evidence is retained in history; the segment itself stays stored and is
-// evaluated normally (inactive) on next.
+// PruneAnnotations prepares the inherited annotations of a content-write
+// candidate (a direct update, Markdown edit, or generated record): it applies
+// every ValidateAnnotations rule to record, deriving the source contract at
+// most once, then returns record without the segments that no longer apply
+// to its content (see evaluateAnnotation): changed, ambiguous, or non-string
+// range sources, and targets that disappeared or are no longer eligible.
+// Applicable segments are retained unchanged and in order; shared-ID
+// segments are evaluated independently. Ranges are never relocated.
 //
-// Already inactive ranges, whole targets, and pure eligibility changes (an
-// unchanged source that is no longer mapped) never require a revision.
-// Errors from evaluating previous are annotation-stage *ValidationError values.
-func AnnotationsRequireRevision(previous, next Record) (bool, error) {
-	states, err := checkTargets(previous)
+// pruned reports whether any segment was removed; record itself is returned
+// otherwise. Hosts must not overwrite the stored previous record with a
+// pruned candidate (append a revision instead), so removed segments remain
+// with their evidence in history. Malformed annotations, source-contract
+// failures, and conflicts are errors, as for ValidateAnnotations; they never
+// cause segments to be discarded.
+func PruneAnnotations(record Record) (result Record, pruned bool, err error) {
+	states, err := checkTargets(record)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	active := map[rangeSegment]bool{}
+	if err := checkStateConflicts(record, states); err != nil {
+		return nil, false, err
+	}
 	for _, state := range states {
-		if state.active && state.annotation.Range != nil {
-			active[newRangeSegment(state.path, state.annotation)] = true
-		}
+		pruned = pruned || !state.active
 	}
-	if len(active) == 0 {
-		return false, nil
+	if !pruned {
+		return record, false, nil
 	}
-	required := false
-	err = forEachAnnotation(next, func(path SourcePath, annotation Annotation) error {
-		if required || annotation.Range == nil || !active[newRangeSegment(path, annotation)] {
-			return nil
+	// states follow forEachAnnotation order: the record envelope, then
+	// each member envelope.
+	applicable := func(annotations []Annotation) []Annotation {
+		var kept []Annotation
+		for _, annotation := range annotations {
+			if states[0].active {
+				kept = append(kept, annotation)
+			}
+			states = states[1:]
 		}
-		values, err := ResolveSourceValues(next, path)
+		return kept
+	}
+	envelope := applicable(record.Annotations())
+	collection, ok := record.(GroupableRecord)
+	if !ok {
+		result, err := withEnvelopeAnnotations(record, envelope)
+		return result, true, err
+	}
+	groupable, ok := record.ContentType().(GroupableContentType)
+	if !ok {
+		return nil, false, fmt.Errorf("%s: collection record of a non-groupable type", typeName(record.ContentType()))
+	}
+	var items []KeyedRecord
+	for _, member := range collection.KeyedItems() {
+		kept, err := withEnvelopeAnnotations(member, applicable(member.Annotations()))
 		if err != nil {
-			return annotationError(next, path, "%w", err)
+			return nil, false, err
 		}
-		if len(values) != 1 {
-			required = true
-		} else if source, ok := values[0].(string); !ok || SourceFingerprint(source) != annotation.Range.Fingerprint {
-			required = true
-		}
-		return nil
-	})
-	return required, err
+		items = append(items, kept.(KeyedRecord))
+	}
+	result, err = groupable.NewCollection(items, envelope)
+	if err != nil {
+		return nil, false, err
+	}
+	return result, true, nil
 }
 
-// rangeSegment identifies one stored partial-range segment by its
-// record-rooted target and stored values, to pair a segment on two versions
-// of the same block.
-type rangeSegment struct {
-	path   string
-	id     string
-	action AnnotationAction
-	bounds TextRange
-}
-
-func newRangeSegment(path SourcePath, annotation Annotation) rangeSegment {
-	return rangeSegment{path: path.String(), id: annotation.ID, action: annotation.Action, bounds: *annotation.Range}
+// withEnvelopeAnnotations returns the individual record with the given
+// annotations, preserving its type association, key, timestamp, and inner
+// value.
+func withEnvelopeAnnotations(record Record, annotations []Annotation) (Record, error) {
+	item, ok := record.(ItemRecord)
+	if !ok {
+		return nil, fmt.Errorf("cannot replace the annotations of %T", record)
+	}
+	if keyed, ok := record.(KeyedRecord); ok {
+		return NewKeyedItem(record.ContentType(), keyed.Key(), record.Timestamp(), item.Content(), annotations), nil
+	}
+	return NewItem(record.ContentType(), record.Timestamp(), item.Content(), annotations), nil
 }
 
 // checkTargets evaluates every annotation segment stored on record and its

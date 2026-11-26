@@ -90,8 +90,9 @@ func CollectionView[T any](record Record) (GroupableCollection[T], error) {
 }
 
 // WithContent returns a new individual record replacing the inner value while
-// preserving type association, timestamp, key, and annotations (partial
-// ranges of changed source strings become outdated and inactive).
+// preserving type association, timestamp, key, and annotations. Annotations
+// that no longer apply to the new value are pruned by the host when the
+// write is prepared (PruneAnnotations), not here.
 // existing is not modified.
 func WithContent[T any](existing Record, value T) (Record, error) {
 	if _, ok := existing.(ItemRecord); !ok {

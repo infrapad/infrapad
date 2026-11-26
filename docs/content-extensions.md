@@ -260,7 +260,8 @@ always eligible and never trigger presentation. Every other target, including
 a whole member, needs a marker for that exact record-rooted path; mapping a
 parent does not expose its descendants. An atomic source permits only its
 whole unit: no ranges on it and no targets below it, even separately mapped
-ones. Stored segments that are not eligible stay stored but inactive.
+ones. Content writes remove segments that are not (or no longer) eligible
+from the current revision (see below).
 Presentation failures, malformed markers or paths, and contradictory
 `atomic-annotation` declarations for one path fail validation of source
 targets; types without `Presenter` expose no sources. Do not add separate
@@ -274,9 +275,14 @@ through `WithContent`; Markdown callbacks must preserve them as host metadata
 or the edit is rejected. Expansion/reconciliation carries annotations from
 stored live state, ignoring annotations on returned records: members keep
 theirs by key across regrouping, and a split copies a collection's whole-block
-annotations (same IDs) to every fragment. When a refresh would make an active
-text range outdated, the host appends a new revision even if the
-`RevisionPolicy` asks for an in-place update.
+annotations (same IDs) to every fragment. Every annotation on the current
+revision applies to its content: when a content write invalidates an inherited
+segment (a changed range source, a disappeared target, or a target that is no
+longer eligible), the host prunes it (`content.PruneAnnotations`) and appends a
+new revision even if the `RevisionPolicy` asks for an in-place update, so the
+previous revision keeps the segment with its evidence. Whole-source targets
+survive content changes while they remain eligible and resolvable; ranges are
+never relocated, and reverting content does not restore pruned segments.
 
 ### Expansion: generated output
 

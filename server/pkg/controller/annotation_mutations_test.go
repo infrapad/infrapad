@@ -103,11 +103,20 @@ func TestAnnotationMutations(t *testing.T) {
 	_, err = f.ctrl.CreateAnnotation(ctx, doc.Uid, controller.AnnotationDestination{BlockNumber: deleted.BlockNumber}, whole)
 	expectReason(err, controller.AnnotationDeletedBlock)
 
-	// A content change outdates the range. The retained inactive segment
-	// permits exact no-op edits and removal, but cannot be re-targeted to
-	// another stale range.
+	// A content change prunes the outdated range from the new revision.
 	_, err = f.ctrl.UpdateBlock(ctx, doc.Uid, number, message("changed"))
 	testutil.NoErr(t, err)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 3).Record, []content.Annotation{whole})
+
+	// A retained inactive segment (legacy data, seeded directly) permits
+	// exact no-op edits and removal, but cannot be re-targeted to another
+	// stale range; mutations do not prune it opportunistically.
+	annotateLatest(t, f, doc.Uid, number, []content.Annotation{whole, gamma}, nil)
+	_, err = f.ctrl.CreateAnnotation(ctx, doc.Uid, at, content.Annotation{ID: "t", Action: content.ActionHighlight, Path: "/content/text"})
+	testutil.NoErr(t, err)
+	_, err = f.ctrl.RemoveAnnotation(ctx, doc.Uid, at, content.Annotation{ID: "t", Action: content.ActionHighlight, Path: "/content/text"})
+	testutil.NoErr(t, err)
+	expectAnnotations(t, expectBlockRevision(t, f, doc.Uid, number, 3).Record, []content.Annotation{whole, gamma})
 	_, err = f.ctrl.EditAnnotation(ctx, doc.Uid, at, gamma, gamma)
 	testutil.NoErr(t, err)
 	_, err = f.ctrl.EditAnnotation(ctx, doc.Uid, at, gamma, textRange("r", content.ActionHighlight, text, "beta", 6))
