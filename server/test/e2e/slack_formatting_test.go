@@ -89,7 +89,7 @@ func TestSlackFormatting(t *testing.T) {
 		var got string
 		if block.GetType() == "AIAgent/Message" {
 			got, _ = recordContent(block)["text"].(string)
-			if got != want || block.GetMarkdown() != want || presentationCards(t, block)[0].Markdown != want {
+			if got != want || block.GetMarkdown() != want || withoutSources(t, presentationCards(t, block))[0].Markdown != want {
 				t.Fatalf("agent Markdown not normalized: %v", block)
 			}
 		} else {
@@ -97,7 +97,7 @@ func TestSlackFormatting(t *testing.T) {
 			if len(items) != 2 || items[1].(map[string]any)["content"].(map[string]any)["body"] != "A follow-up from Alice." {
 				t.Fatalf("presentation grouping changed stored messages: %v", items)
 			}
-			card := presentationCards(t, block)[0]
+			card := withoutSources(t, presentationCards(t, block))[0]
 			if strings.Count(card.Markdown, "- **Alice**") != 1 ||
 				!strings.Contains(card.Markdown, "\n\n  A follow-up from Alice.\n") || len(card.Fields) != 0 {
 				t.Fatalf("consecutive Alice messages not grouped in presentation: %v", card)
@@ -118,7 +118,7 @@ func TestSlackFormatting(t *testing.T) {
 				strings.Contains(card.Markdown, "**Status:**") || strings.Contains(card.Markdown, "Updated:") {
 				t.Fatalf("attachment presentation is not links only: %s", card.Markdown)
 			}
-			if !strings.Contains(presentationCards(t, block)[0].Markdown, "  First line  \n  Second line") {
+			if !strings.Contains(card.Markdown, "  First line  \n  Second line") {
 				t.Fatalf("conversation presentation lost hard break: %v", block)
 			}
 		}

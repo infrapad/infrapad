@@ -266,9 +266,10 @@ Presentation failures, malformed markers or paths, and contradictory
 `atomic-annotation` declarations for one path fail validation of source
 targets; types without `Presenter` expose no sources. Do not add separate
 eligibility allowlists. Check the mapping in tests with
-`testutil.SourceSpans`. Until the UI supports mappings, the transport calls
-`Presentation.WithoutSources()` to strip metadata from that same presentation;
-remove this temporary adapter when enabling marker-aware rendering.
+`testutil.SourceSpans`. The transport passes tagged presentations through
+unchanged; the web UI extracts the markers (`ui/packages/ui/src/sourceMarkup.ts`)
+and renders annotations through the shared Markdown pipeline, so presenters
+must keep mapped text inside the card Markdown or field values.
 
 Extensions never manage annotations. Direct content updates preserve them
 through `WithContent`; Markdown callbacks must preserve them as host metadata

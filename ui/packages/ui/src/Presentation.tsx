@@ -1,10 +1,13 @@
 // Host-owned declarative presentation primitives: fixed cards (title →
 // Markdown → labeled fields → labeled links) and the shared sanitized
 // Markdown renderer used for both card Markdown and fallback block bodies.
+// Card Markdown and field values carry host source mappings, rendered with
+// their annotations (annotationRendering.ts).
 // Components accept presentation/Markdown data only, never
 // integration-specific content schemas.
 
 import {
+  Alert,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
@@ -16,35 +19,113 @@ import {
 import DOMPurify from "dompurify";
 import type { DOMPurify as DOMPurifyInstance } from "dompurify";
 import { marked } from "marked";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { MouseEvent } from "react";
 
-import type { InfrapadBlock, InfrapadCard, InfrapadPresentation } from "./api.js";
+import { prepareBlockAnnotations, renderAnnotatedMarkdown, renderAnnotatedText } from "./annotationRendering.js";
+import type { InfrapadBlock, InfrapadCard } from "./api.js";
+import { MarkdownMappingError } from "./markdownPositions.js";
 
 /**
  * Renders a block through the host presentation path: nonempty
- * server-provided cards, otherwise the server-rendered Markdown body.
+ * server-provided cards with their source annotations, otherwise the
+ * server-rendered Markdown body. Annotations that cannot be rendered safely
+ * fall back to the Markdown body with a warning. Whole-block effects are
+ * applied by the block frame, not here.
  */
-export function BlockPresentation({ block }: { block: Pick<InfrapadBlock, "presentation" | "markdown"> }) {
-  const cards = block.presentation?.cards ?? [];
-  if (cards.length > 0) {
-    return <PresentationCards presentation={{ cards }} />;
-  }
-  return <SafeMarkdown text={block.markdown ?? ""} />;
+export function BlockPresentation({ block }: { block: Pick<InfrapadBlock, "presentation" | "markdown" | "record"> }) {
+  const blockAnnotations = useMemo(() => prepareBlockAnnotations(block), [block.record, block.presentation]);
+  const { revealed, containerProps } = useLocalReveal();
+  const renderedCards = useMemo(() => {
+    if (!blockAnnotations.cards) return undefined;
+    try {
+      return blockAnnotations.cards.map((annotatedCard): RenderedCard => ({
+        card: annotatedCard.card,
+        markdown: annotatedCard.card.markdown ? sanitizeHtml(renderAnnotatedMarkdown(annotatedCard.markdown, revealed)) : "",
+        fields: annotatedCard.fields.map((field) =>
+          field.occurrences.length > 0 ? { html: sanitizeHtml(renderAnnotatedText(field, revealed)) } : { text: field.plain }),
+      }));
+    } catch (err) {
+      if (err instanceof MarkdownMappingError) return null;
+      throw err;
+    }
+  }, [blockAnnotations, revealed]);
+  const annotationRenderingFailed = blockAnnotations.failed || renderedCards === null;
+  return (
+    <div {...containerProps}>
+      {annotationRenderingFailed && <AnnotationsWarning />}
+      {renderedCards && renderedCards.length > 0
+        ? <PresentationCards cards={renderedCards} />
+        : <SafeMarkdown text={block.markdown ?? ""} />}
+    </div>
+  );
+}
+
+/** Shown when some annotations of a block cannot be rendered safely. */
+export function AnnotationsWarning() {
+  return (
+    <Alert
+      variant="warning"
+      isInline
+      isPlain
+      title="Some annotations could not be displayed."
+      className="infrapad-annotations-warning"
+    />
+  );
+}
+
+/**
+ * Temporary, occurrence-local reveal state for host-generated controls
+ * (`data-infrapad-reveal`). Never persisted or shared; it does not change
+ * the shared hide annotations.
+ */
+export function useLocalReveal() {
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
+  const container = useRef<HTMLDivElement>(null);
+  const focus = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    // Rendered HTML is replaced on toggle; keep focus on the same control.
+    if (focus.current === undefined) return;
+    container.current?.querySelector<HTMLElement>(`[data-infrapad-reveal="${CSS.escape(focus.current)}"]`)?.focus();
+    focus.current = undefined;
+  }, [revealed]);
+  const onClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const control = (event.target as Element).closest<HTMLElement>("[data-infrapad-reveal]");
+    const id = control?.dataset.infrapadReveal;
+    if (!control || id === undefined || !event.currentTarget.contains(control)) return;
+    event.preventDefault();
+    focus.current = id;
+    setRevealed((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+  return { revealed, containerProps: { ref: container, onClick } };
+}
+
+interface RenderedCard {
+  card: InfrapadCard;
+  /** Sanitized annotated Markdown HTML. */
+  markdown: string;
+  /** Plain text, or sanitized annotated HTML. */
+  fields: Array<{ text: string } | { html: string }>;
 }
 
 /** Renders presentation cards in their supplied order. */
-export function PresentationCards({ presentation }: { presentation: InfrapadPresentation }) {
+function PresentationCards({ cards }: { cards: RenderedCard[] }) {
   return (
     <div className="infrapad-presentation">
-      {(presentation.cards ?? []).map((card, i) => (
-        <PresentationCard key={i} card={card} />
+      {cards.map((card, i) => (
+        <PresentationCard key={i} rendered={card} />
       ))}
     </div>
   );
 }
 
 /** One fixed-layout card; absent sections are omitted. */
-export function PresentationCard({ card }: { card: InfrapadCard }) {
-  const fields = card.fields ?? [];
+function PresentationCard({ rendered }: { rendered: RenderedCard }) {
+  const { card } = rendered;
   const links = card.links ?? [];
   return (
     <section className="infrapad-presentation-card">
@@ -53,13 +134,15 @@ export function PresentationCard({ card }: { card: InfrapadCard }) {
           {card.title}
         </Title>
       )}
-      {card.markdown && <SafeMarkdown text={card.markdown} />}
-      {fields.length > 0 && (
+      {rendered.markdown && <SanitizedHtml className="infrapad-markdown-content" html={rendered.markdown} />}
+      {rendered.fields.length > 0 && (
         <DescriptionList isHorizontal isCompact className="infrapad-presentation-fields">
-          {fields.map((field, i) => (
+          {rendered.fields.map((field, i) => (
             <DescriptionListGroup key={i}>
-              <DescriptionListTerm>{field.label}</DescriptionListTerm>
-              <DescriptionListDescription>{field.value}</DescriptionListDescription>
+              <DescriptionListTerm>{card.fields?.[i]?.label}</DescriptionListTerm>
+              <DescriptionListDescription>
+                {"html" in field ? <SanitizedHtml html={field.html} inline /> : field.text}
+              </DescriptionListDescription>
             </DescriptionListGroup>
           ))}
         </DescriptionList>
@@ -75,6 +158,11 @@ export function PresentationCard({ card }: { card: InfrapadCard }) {
       )}
     </section>
   );
+}
+
+function SanitizedHtml({ html, className, inline }: { html: string; className?: string; inline?: boolean }) {
+  const Tag = inline ? "span" : "div";
+  return <Tag className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /** Labeled link following the shared navigation policy. */
@@ -98,7 +186,15 @@ export function SafeMarkdown({ text }: { text: string }) {
 
 /** Converts Markdown to sanitized HTML with the shared link policy. */
 export function renderSafeMarkdown(text: string): string {
-  return sanitizer().sanitize(marked.parse(text, { async: false }) as string, {
+  return sanitizeHtml(marked.parse(text, { async: false }) as string);
+}
+
+/**
+ * Sanitizes rendered Markdown HTML with the shared link policy. Host
+ * annotation wrappers and controls pass through the same sanitizer.
+ */
+function sanitizeHtml(html: string): string {
+  return sanitizer().sanitize(html, {
     FORBID_TAGS: ["form"],
     FORBID_ATTR: ["action", "formaction", "target"],
   });

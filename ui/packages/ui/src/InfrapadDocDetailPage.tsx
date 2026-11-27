@@ -22,13 +22,15 @@ import {
   Title,
 } from "@patternfly/react-core";
 import { useCallback, useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
 import AlertsTimelineChart from "./AlertsTimelineChart.js";
 import { blockContent, blockTimestamp } from "./api.js";
 import type { InfrapadBlock, InfrapadDocument } from "./api.js";
 import { useInfrapadClient } from "./infrapadClient.js";
 import BlockRevisionsPanel, { formatDate } from "./BlockRevisionsPanel.js";
-import { BlockPresentation } from "./Presentation.js";
+import { recordAnnotations } from "./annotationRendering.js";
+import { AnnotationsWarning, BlockPresentation } from "./Presentation.js";
 import type { LabelMatcher, QueryResults } from "./alertsData.js";
 import LokiLogs from "./LokiLogs.js";
 import type { LokiLogsContent } from "./lokiLogsData.js";
@@ -180,9 +182,20 @@ function AlertsMatcherBlockContent({
  * Render a single block's content: registered extension content goes
  * through the host presentation path (cards, else sanitized Markdown); the
  * stored AlertsMatcher timeline, TimeSeriesChart, and Loki/Logs are explicit
- * exceptions.
+ * exceptions. Specialized renderers support whole-block annotations only.
  */
 function renderBlockContent(block: InfrapadBlock) {
+  const specialized = renderSpecializedBlockContent(block);
+  if (!specialized) return <BlockPresentation block={block} />;
+  return (
+    <>
+      {recordAnnotations(block.record).sources.length > 0 && <AnnotationsWarning />}
+      {specialized}
+    </>
+  );
+}
+
+function renderSpecializedBlockContent(block: InfrapadBlock) {
   if (block.type === "Prometheus/AlertsMatcher") {
     return <AlertsMatcherBlockContent content={blockContent(block)} />;
   }
@@ -194,15 +207,48 @@ function renderBlockContent(block: InfrapadBlock) {
     const content = blockContent(block) as unknown as LokiLogsContent;
     return <LokiLogs content={content} />;
   }
-  return <BlockPresentation block={block} />;
+  return undefined;
+}
+
+/**
+ * Whole-block hide: the body collapses behind a local reveal control while
+ * the header stays visible. Revealing is temporary and never changes the
+ * shared annotation.
+ */
+function HiddenBlockBody({ children }: { children: ReactNode }) {
+  const [revealed, setRevealed] = useState(false);
+  const toggle = (
+    <button
+      type="button"
+      className="infrapad-annotation-toggle"
+      aria-expanded={revealed}
+      onClick={() => setRevealed((prev) => !prev)}
+    >
+      {revealed ? "Hide again" : "Hidden block"}
+    </button>
+  );
+  if (!revealed) {
+    return <div className="infrapad-annotation-unit infrapad-annotation-unit--hidden">{toggle}</div>;
+  }
+  return (
+    <div className="infrapad-annotation-unit infrapad-annotation-unit--revealed">
+      {toggle}
+      <div className="infrapad-annotation-revealed">{children}</div>
+    </div>
+  );
 }
 
 function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
   const [showRevisions, setShowRevisions] = useState(false);
   const timestamp = blockTimestamp(block);
+  const blockEffect = recordAnnotations(block.record).block?.action;
+  const content = renderBlockContent(block);
 
   return (
-    <Card isCompact className="infrapad-block-card">
+    <Card
+      isCompact
+      className={"infrapad-block-card" + (blockEffect === "highlight" ? " infrapad-block-card--highlighted" : "")}
+    >
       <CardHeader
         className="infrapad-block-header"
         actions={{
@@ -231,9 +277,10 @@ function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
           <Label color="purple" isCompact>
             {blockTypeLabel(block.type)}
           </Label>
+          {blockEffect === "highlight" && <span className="infrapad-annotation-label">Highlighted</span>}
         </div>
       </CardHeader>
-      <CardBody>{renderBlockContent(block)}</CardBody>
+      <CardBody>{blockEffect === "hide" ? <HiddenBlockBody>{content}</HiddenBlockBody> : content}</CardBody>
       {showRevisions && (
         <CardBody className="infrapad-revisions-panel">
           <Title headingLevel="h4" size="md" className="pf-v6-u-mb-sm">

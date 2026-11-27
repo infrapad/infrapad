@@ -132,10 +132,9 @@ func sourceIndent(markup string, open int) string {
 	return prefix
 }
 
-// WithoutSources temporarily removes source metadata at the host output
-// boundary until the UI can interpret it. Presenters keep one generation path;
-// enabling mappings later requires removing this adapter, not switching renderers.
-// The original presentation is not modified.
+// WithoutSources returns a copy of the presentation with source markers
+// removed from card Markdown and field values. It returns an error if
+// source markup is malformed. The original presentation is not modified.
 func (p Presentation) WithoutSources() (Presentation, error) {
 	result := Presentation{Cards: make([]Card, len(p.Cards))}
 	for n, card := range p.Cards {

@@ -479,3 +479,100 @@
 .infrapad-unsafe-link {
     color: var(--pf-t--global--text--color--subtle);
 }
+
+/* Annotations: shared highlights and reversible hidden evidence. Text ranges
+   use PatternFly's semantic highlight background/foreground pair; whole units
+   keep their normal background with a highlight accent and label. */
+.infrapad-annotation-mark {
+    background-color: var(--pf-t--global--background--color--highlight--default);
+    color: var(--pf-t--global--text--color--on-highlight);
+    border-radius: var(--pf-t--global--border--radius--tiny, 2px);
+}
+
+/* Links stay recognizable inside highlighted text. */
+a .infrapad-annotation-mark {
+    text-decoration: underline;
+}
+
+.infrapad-annotation-label {
+    display: inline-block;
+    margin-right: var(--pf-t--global--spacer--sm);
+    padding: 0 var(--pf-t--global--spacer--xs);
+    border-radius: var(--pf-t--global--border--radius--small);
+    background-color: var(--pf-t--global--background--color--highlight--default);
+    color: var(--pf-t--global--text--color--on-highlight);
+    font-size: var(--pf-t--global--font--size--xs);
+    font-weight: var(--pf-t--global--font--weight--body--bold);
+    line-height: 1.5;
+    vertical-align: baseline;
+}
+
+div.infrapad-annotation-unit--highlight {
+    border-left: 3px solid var(--pf-t--global--background--color--highlight--default);
+    padding-left: var(--pf-t--global--spacer--sm);
+}
+
+div.infrapad-annotation-unit--highlight > .infrapad-annotation-label {
+    margin-bottom: var(--pf-t--global--spacer--xs);
+}
+
+span.infrapad-annotation-unit--highlight {
+    border-bottom: 2px solid var(--pf-t--global--background--color--highlight--default);
+}
+
+span.infrapad-annotation-unit--highlight > .infrapad-annotation-label {
+    margin-right: var(--pf-t--global--spacer--xs);
+}
+
+.infrapad-block-card.infrapad-block-card--highlighted {
+    box-shadow: inset 4px 0 0 0 var(--pf-t--global--background--color--highlight--default);
+}
+
+.infrapad-annotation-toggle {
+    display: inline-block;
+    margin: 0;
+    padding: 0 var(--pf-t--global--spacer--sm);
+    border: 1px dashed var(--pf-t--global--border--color--default);
+    border-radius: var(--pf-t--global--border--radius--pill);
+    background: none;
+    color: var(--pf-t--global--text--color--subtle);
+    font: inherit;
+    font-size: var(--pf-t--global--font--size--sm);
+    line-height: 1.5;
+    cursor: pointer;
+}
+
+.infrapad-annotation-toggle:hover,
+.infrapad-annotation-toggle:focus-visible {
+    border-color: var(--pf-t--global--border--color--hover);
+    color: var(--pf-t--global--text--color--link--default);
+}
+
+.infrapad-annotation-toggle:focus-visible {
+    outline: 2px solid var(--pf-t--global--border--color--clicked);
+    outline-offset: 1px;
+}
+
+div.infrapad-annotation-unit > .infrapad-annotation-toggle {
+    margin-bottom: var(--pf-t--global--spacer--xs);
+}
+
+span.infrapad-annotation-unit--revealed > .infrapad-annotation-toggle,
+.infrapad-annotation-revealed + .infrapad-annotation-toggle,
+.infrapad-annotation-toggle + .infrapad-annotation-revealed {
+    margin-left: var(--pf-t--global--spacer--xs);
+}
+
+/* Revealed hidden evidence stays de-emphasized. */
+.infrapad-annotation-revealed {
+    color: var(--pf-t--global--text--color--subtle);
+}
+
+div.infrapad-annotation-revealed {
+    border-left: 2px dashed var(--pf-t--global--border--color--default);
+    padding-left: var(--pf-t--global--spacer--sm);
+}
+
+.infrapad-annotations-warning {
+    margin-bottom: var(--pf-t--global--spacer--sm);
+}

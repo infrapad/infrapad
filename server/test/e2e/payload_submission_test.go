@@ -293,6 +293,11 @@ func expectPresentation(t *testing.T, doc *pb.Document, threadNumber int32, conv
 		len(cards[0].Fields) != 0 {
 		t.Fatalf("Slack/Conversation presentation: %v", conv.GetPresentation())
 	}
+	// Tagged output: the UI renders annotations from the source mappings.
+	if !strings.Contains(cards[0].Markdown, `<infrapad-source path="/items/@`) {
+		t.Fatalf("Slack/Conversation presentation lacks source mappings:\n%s", cards[0].Markdown)
+	}
+	cards = withoutSources(t, cards)
 	md := conv.GetMarkdown()
 	if !strings.HasPrefix(md, "- **Alice**") || !strings.Contains(md, "  first\n") || !strings.Contains(md, "  second\n") ||
 		strings.Contains(md, "::infrapad_block") || strings.Contains(md, "```yaml") {
@@ -302,7 +307,7 @@ func expectPresentation(t *testing.T, doc *pb.Document, threadNumber int32, conv
 		t.Fatalf("Slack/Conversation card markdown differs from body:\n%s\nvs\n%s", cards[0].Markdown, md)
 	}
 
-	cards = presentationCards(t, agent)
+	cards = withoutSources(t, presentationCards(t, agent))
 	if len(cards) != 1 || cards[0].Title != "investigation-agent" || cards[0].Markdown != "agent analysis" ||
 		len(cards[0].Links) != 1 || cards[0].Links[0].Label != "Open source" {
 		t.Fatalf("AIAgent/Message presentation: %v", agent.GetPresentation())
@@ -310,6 +315,16 @@ func expectPresentation(t *testing.T, doc *pb.Document, threadNumber int32, conv
 	if agent.GetMarkdown() != "agent analysis" {
 		t.Fatalf("AIAgent/Message markdown: %q", agent.GetMarkdown())
 	}
+}
+
+// withoutSources removes source mappings to compare the visible text.
+func withoutSources(t *testing.T, cards []content.Card) []content.Card {
+	t.Helper()
+	plain, err := content.Presentation{Cards: cards}.WithoutSources()
+	if err != nil {
+		t.Fatalf("strip source mappings: %v", err)
+	}
+	return plain.Cards
 }
 
 // presentationCards decodes the opaque transport payload using the backend's

@@ -54,7 +54,11 @@ export interface InfrapadPresentation {
   cards?: InfrapadCard[];
 }
 
-/** Card sections render in order: title, Markdown, fields, links. */
+/**
+ * Card sections render in order: title, Markdown, fields, links. Markdown
+ * and field values may carry host <infrapad-source> mappings
+ * (sourceMarkup.ts), extracted before rendering annotations.
+ */
 export interface InfrapadCard {
   title?: string;
   markdown?: string;
@@ -62,7 +66,7 @@ export interface InfrapadCard {
   links?: InfrapadLink[];
 }
 
-/** Labeled plain-text value. */
+/** Labeled plain-text value (possibly with source mappings). */
 export interface InfrapadField {
   label: string;
   value: string;
@@ -74,11 +78,25 @@ export interface InfrapadLink {
   url: string;
 }
 
+/**
+ * Stored annotation segment (server/pkg/content/annotation.go). `path` is
+ * relative to the carrying envelope: absent for the whole block/member,
+ * otherwise below its content. `range` is a half-open UTF-8 byte range into
+ * the canonical source string.
+ */
+export interface InfrapadAnnotation {
+  id: string;
+  action: "highlight" | "hide";
+  path?: string;
+  range?: { start: number; end: number; fingerprint: string };
+}
+
 /** One keyed member of a grouped record. */
 export interface InfrapadRecordItem {
   timestamp: string;
   key: string;
   content: Record<string, unknown>;
+  annotations?: InfrapadAnnotation[];
 }
 
 /**
@@ -91,6 +109,9 @@ export interface InfrapadBlockRecord {
   key?: string;
   content?: Record<string, unknown>;
   items?: InfrapadRecordItem[];
+  // Whole-block annotations (collections) or block and source annotations
+  // (standalone records).
+  annotations?: InfrapadAnnotation[];
 }
 
 /** Event time used for ordering; grouped records take it from their first member. */
