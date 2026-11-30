@@ -34,6 +34,7 @@ const (
 	InfrapadService_EditAnnotation_FullMethodName          = "/infrapad.v1.InfrapadService/EditAnnotation"
 	InfrapadService_RemoveAnnotation_FullMethodName        = "/infrapad.v1.InfrapadService/RemoveAnnotation"
 	InfrapadService_RemoveLogicalAnnotation_FullMethodName = "/infrapad.v1.InfrapadService/RemoveLogicalAnnotation"
+	InfrapadService_ApplyAnnotationPatch_FullMethodName    = "/infrapad.v1.InfrapadService/ApplyAnnotationPatch"
 )
 
 // InfrapadServiceClient is the client API for InfrapadService service.
@@ -102,6 +103,20 @@ type InfrapadServiceClient interface {
 	// live blocks of the document (e.g. whole-block copies made when a
 	// collection splits). An absent ID is a successful no-op.
 	RemoveLogicalAnnotation(ctx context.Context, in *RemoveLogicalAnnotationRequest, opts ...grpc.CallOption) (*RemoveLogicalAnnotationResponse, error)
+	// Atomically applies exact expected removals and targeted additions
+	// across blocks, collection members, and logical IDs (an edit is a
+	// removal plus an addition). Each removal must match a distinct stored
+	// segment exactly (ANNOTATION_MISMATCH otherwise); other segments
+	// sharing its ID are untouched. Every addition must target the current
+	// content, as for CreateAnnotation. Only the resulting state is
+	// validated: overlaps, enclosing opposite actions, and logical-ID
+	// action consistency across the document. Conflicting annotations are
+	// rejected, never trimmed or cleared. Unrelated annotations are
+	// preserved. ErrorInfo metadata identifies the failing item's block,
+	// member, and annotation ID where attributable; field violations are
+	// rooted at `removals.<n>.expected`, `additions.<n>.annotation`, or
+	// `additions`.
+	ApplyAnnotationPatch(ctx context.Context, in *ApplyAnnotationPatchRequest, opts ...grpc.CallOption) (*ApplyAnnotationPatchResponse, error)
 }
 
 type infrapadServiceClient struct {
@@ -262,6 +277,16 @@ func (c *infrapadServiceClient) RemoveLogicalAnnotation(ctx context.Context, in 
 	return out, nil
 }
 
+func (c *infrapadServiceClient) ApplyAnnotationPatch(ctx context.Context, in *ApplyAnnotationPatchRequest, opts ...grpc.CallOption) (*ApplyAnnotationPatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyAnnotationPatchResponse)
+	err := c.cc.Invoke(ctx, InfrapadService_ApplyAnnotationPatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // InfrapadServiceServer is the server API for InfrapadService service.
 // All implementations must embed UnimplementedInfrapadServiceServer
 // for forward compatibility.
@@ -328,6 +353,20 @@ type InfrapadServiceServer interface {
 	// live blocks of the document (e.g. whole-block copies made when a
 	// collection splits). An absent ID is a successful no-op.
 	RemoveLogicalAnnotation(context.Context, *RemoveLogicalAnnotationRequest) (*RemoveLogicalAnnotationResponse, error)
+	// Atomically applies exact expected removals and targeted additions
+	// across blocks, collection members, and logical IDs (an edit is a
+	// removal plus an addition). Each removal must match a distinct stored
+	// segment exactly (ANNOTATION_MISMATCH otherwise); other segments
+	// sharing its ID are untouched. Every addition must target the current
+	// content, as for CreateAnnotation. Only the resulting state is
+	// validated: overlaps, enclosing opposite actions, and logical-ID
+	// action consistency across the document. Conflicting annotations are
+	// rejected, never trimmed or cleared. Unrelated annotations are
+	// preserved. ErrorInfo metadata identifies the failing item's block,
+	// member, and annotation ID where attributable; field violations are
+	// rooted at `removals.<n>.expected`, `additions.<n>.annotation`, or
+	// `additions`.
+	ApplyAnnotationPatch(context.Context, *ApplyAnnotationPatchRequest) (*ApplyAnnotationPatchResponse, error)
 	mustEmbedUnimplementedInfrapadServiceServer()
 }
 
@@ -382,6 +421,9 @@ func (UnimplementedInfrapadServiceServer) RemoveAnnotation(context.Context, *Rem
 }
 func (UnimplementedInfrapadServiceServer) RemoveLogicalAnnotation(context.Context, *RemoveLogicalAnnotationRequest) (*RemoveLogicalAnnotationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveLogicalAnnotation not implemented")
+}
+func (UnimplementedInfrapadServiceServer) ApplyAnnotationPatch(context.Context, *ApplyAnnotationPatchRequest) (*ApplyAnnotationPatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyAnnotationPatch not implemented")
 }
 func (UnimplementedInfrapadServiceServer) mustEmbedUnimplementedInfrapadServiceServer() {}
 func (UnimplementedInfrapadServiceServer) testEmbeddedByValue()                         {}
@@ -674,6 +716,24 @@ func _InfrapadService_RemoveLogicalAnnotation_Handler(srv interface{}, ctx conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InfrapadService_ApplyAnnotationPatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyAnnotationPatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InfrapadServiceServer).ApplyAnnotationPatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InfrapadService_ApplyAnnotationPatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InfrapadServiceServer).ApplyAnnotationPatch(ctx, req.(*ApplyAnnotationPatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // InfrapadService_ServiceDesc is the grpc.ServiceDesc for InfrapadService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -740,6 +800,10 @@ var InfrapadService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveLogicalAnnotation",
 			Handler:    _InfrapadService_RemoveLogicalAnnotation_Handler,
+		},
+		{
+			MethodName: "ApplyAnnotationPatch",
+			Handler:    _InfrapadService_ApplyAnnotationPatch_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

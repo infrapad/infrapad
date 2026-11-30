@@ -125,52 +125,81 @@ func ValidateAnnotations(record Record) error {
 	return checkStateConflicts(record, states)
 }
 
+// IntroducedAnnotation is a segment added or changed by an annotation
+// mutation, stored on the envelope identified by MemberKey: "" for the
+// record envelope, otherwise the collection member with that key.
+type IntroducedAnnotation struct {
+	MemberKey  string
+	Annotation Annotation
+}
+
+// IntroducedAnnotationError attributes a strict-validation failure to the
+// introduced segment at Index of the ValidateAnnotationMutation argument.
+// Err is the annotation-stage *ValidationError.
+type IntroducedAnnotationError struct {
+	Index int
+	Err   error
+}
+
+func (e *IntroducedAnnotationError) Error() string { return e.Err.Error() }
+func (e *IntroducedAnnotationError) Unwrap() error { return e.Err }
+
 // ValidateAnnotationMutation is the strict validation of a candidate record
-// produced by one targeted annotation mutation. It applies every
-// ValidateAnnotations rule, deriving the source contract at most once, and
-// additionally requires the introduced segment (added or changed; nil for
-// removals) to be active against current content. introduced must be stored
-// on the envelope identified by memberKey: "" for the record envelope,
-// otherwise the collection member with that key.
+// produced by targeted annotation mutations. It applies every
+// ValidateAnnotations rule to the candidate's final state, deriving the
+// source contract at most once, and additionally requires every introduced
+// segment (none for pure removals) to be stored on the candidate and active
+// against current content.
 //
 // An inactive introduced segment fails with ErrStaleAnnotationSource when
 // it is a range on an eligible source that resolves to one string with a
 // different fingerprint, and with ErrIneligibleAnnotationTarget otherwise
 // (unmapped, atomic-restricted, unresolvable, ambiguous, or non-string
-// targets). Unchanged retained inactive segments remain permitted.
-func ValidateAnnotationMutation(record Record, memberKey string, introduced *Annotation) error {
+// targets); such failures are wrapped in *IntroducedAnnotationError.
+// Unchanged retained inactive segments remain permitted.
+func ValidateAnnotationMutation(record Record, introduced []IntroducedAnnotation) error {
 	states, err := checkTargets(record)
 	if err != nil {
 		return err
 	}
-	if introduced != nil {
-		var envelopePath SourcePath
-		if memberKey != "" {
-			envelopePath = MemberPath(memberKey)
-		}
-		localPath, err := ParseSourcePath(introduced.Path)
-		if err != nil {
-			return annotationError(record, envelopePath, "%w", err)
-		}
-		path := envelopePath.Append(localPath...)
-		var state annotationState
-		found := false
-		for _, candidate := range states {
-			if candidate.path.String() == path.String() && sameAnnotation(candidate.annotation, *introduced) {
-				state, found = candidate, true
-				break
-			}
-		}
-		switch {
-		case !found:
-			return annotationError(record, path, "annotation %q is not stored on the candidate", introduced.ID)
-		case state.stale:
-			return annotationError(record, path, "%w: the range fingerprint of annotation %q does not match the current source %q", ErrStaleAnnotationSource, introduced.ID, path)
-		case !state.active:
-			return annotationError(record, path, "%w: annotation %q does not target an annotatable source of the current content", ErrIneligibleAnnotationTarget, introduced.ID)
+	for n, segment := range introduced {
+		if err := checkIntroducedAnnotation(record, states, segment); err != nil {
+			return &IntroducedAnnotationError{Index: n, Err: err}
 		}
 	}
 	return checkStateConflicts(record, states)
+}
+
+// checkIntroducedAnnotation requires the introduced segment to be stored on
+// the candidate (among its evaluated states) and active.
+func checkIntroducedAnnotation(record Record, states []annotationState, introduced IntroducedAnnotation) error {
+	var envelopePath SourcePath
+	if introduced.MemberKey != "" {
+		envelopePath = MemberPath(introduced.MemberKey)
+	}
+	annotation := introduced.Annotation
+	localPath, err := ParseSourcePath(annotation.Path)
+	if err != nil {
+		return annotationError(record, envelopePath, "%w", err)
+	}
+	path := envelopePath.Append(localPath...)
+	var state annotationState
+	found := false
+	for _, candidate := range states {
+		if candidate.path.String() == path.String() && sameAnnotation(candidate.annotation, annotation) {
+			state, found = candidate, true
+			break
+		}
+	}
+	switch {
+	case !found:
+		return annotationError(record, path, "annotation %q is not stored on the candidate", annotation.ID)
+	case state.stale:
+		return annotationError(record, path, "%w: the range fingerprint of annotation %q does not match the current source %q", ErrStaleAnnotationSource, annotation.ID, path)
+	case !state.active:
+		return annotationError(record, path, "%w: annotation %q does not target an annotatable source of the current content", ErrIneligibleAnnotationTarget, annotation.ID)
+	}
+	return nil
 }
 
 // sameAnnotation reports whether two stored segments are identical: the

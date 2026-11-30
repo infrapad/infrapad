@@ -15,7 +15,8 @@ package controller
 // collection member) and leave other segments sharing the logical ID
 // untouched. RemoveLogicalAnnotation deliberately removes every current
 // segment of an ID from all live blocks (e.g. whole-block copies made by
-// collection splits). Coordinated multi-segment saves are out of scope.
+// collection splits). Coordinated multi-segment saves are
+// ApplyAnnotationPatch (annotation_patch.go).
 
 import (
 	"context"
@@ -105,7 +106,7 @@ func (c *Controller) RemoveLogicalAnnotation(ctx context.Context, documentUID mo
 		if !changed {
 			continue
 		}
-		if err := c.validateAnnotationCandidate(candidate, "", nil); err != nil {
+		if err := c.validateAnnotationCandidate(candidate, nil); err != nil {
 			return model.Document{}, rejectAnnotation(err, func(reason AnnotationReason, err error) error {
 				return reject(reason, blk.BlockNumber, err)
 			})
@@ -198,7 +199,11 @@ func (c *Controller) changeAnnotationSegment(ctx context.Context, documentUID mo
 	if err != nil {
 		return model.Document{}, err
 	}
-	if err := c.validateAnnotationCandidate(candidate, dest.MemberKey, change.replacement); err != nil {
+	var introduced []content.IntroducedAnnotation
+	if change.replacement != nil {
+		introduced = append(introduced, content.IntroducedAnnotation{MemberKey: dest.MemberKey, Annotation: *change.replacement})
+	}
+	if err := c.validateAnnotationCandidate(candidate, introduced); err != nil {
 		return model.Document{}, rejectAnnotation(err, reject)
 	}
 	if change.replacement != nil {
@@ -238,12 +243,12 @@ func (c *Controller) commitAnnotationTx(ctx context.Context, tx store.Tx, docume
 }
 
 // validateAnnotationCandidate validates the record and strictly validates
-// its annotations, requiring introduced (if any) at memberKey to be active.
-func (c *Controller) validateAnnotationCandidate(candidate content.Record, memberKey string, introduced *content.Annotation) error {
+// its annotations, requiring every introduced segment to be active.
+func (c *Controller) validateAnnotationCandidate(candidate content.Record, introduced []content.IntroducedAnnotation) error {
 	if err := c.registry.ValidateRecord(candidate); err != nil {
 		return err
 	}
-	return content.ValidateAnnotationMutation(candidate, memberKey, introduced)
+	return content.ValidateAnnotationMutation(candidate, introduced)
 }
 
 // checkLogicalAction rejects a segment whose action differs from any
@@ -434,7 +439,12 @@ type AnnotationError struct {
 	BlockNumber  model.BlockNumber
 	MemberKey    string
 	AnnotationID string
-	Err          error
+	// Field is the request field the failure refers to (e.g.
+	// "additions.2.annotation"), rooting transport field violations; empty
+	// for single-segment operations, whose submitted segment is
+	// "annotation".
+	Field string
+	Err   error
 }
 
 func (e *AnnotationError) Error() string {

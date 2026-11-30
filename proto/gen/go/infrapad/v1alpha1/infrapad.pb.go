@@ -1977,6 +1977,237 @@ func (x *RemoveLogicalAnnotationResponse) GetDocument() *Document {
 	return nil
 }
 
+type ApplyAnnotationPatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Parent        string                 `protobuf:"bytes,1,opt,name=parent,proto3" json:"parent,omitempty"`
+	Removals      []*AnnotationRemoval   `protobuf:"bytes,2,rep,name=removals,proto3" json:"removals,omitempty"`
+	Additions     []*AnnotationAddition  `protobuf:"bytes,3,rep,name=additions,proto3" json:"additions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplyAnnotationPatchRequest) Reset() {
+	*x = ApplyAnnotationPatchRequest{}
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyAnnotationPatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyAnnotationPatchRequest) ProtoMessage() {}
+
+func (x *ApplyAnnotationPatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyAnnotationPatchRequest.ProtoReflect.Descriptor instead.
+func (*ApplyAnnotationPatchRequest) Descriptor() ([]byte, []int) {
+	return file_infrapad_v1alpha1_infrapad_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *ApplyAnnotationPatchRequest) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+func (x *ApplyAnnotationPatchRequest) GetRemovals() []*AnnotationRemoval {
+	if x != nil {
+		return x.Removals
+	}
+	return nil
+}
+
+func (x *ApplyAnnotationPatchRequest) GetAdditions() []*AnnotationAddition {
+	if x != nil {
+		return x.Additions
+	}
+	return nil
+}
+
+// Removes the stored segment equal to `expected` at a block or collection
+// member.
+type AnnotationRemoval struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	BlockNumber int32                  `protobuf:"varint,1,opt,name=block_number,json=blockNumber,proto3" json:"block_number,omitempty"`
+	// Collection member carrying the segment; empty for the record envelope.
+	MemberKey string `protobuf:"bytes,2,opt,name=member_key,json=memberKey,proto3" json:"member_key,omitempty"`
+	// The complete currently stored segment.
+	Expected      *Annotation `protobuf:"bytes,3,opt,name=expected,proto3" json:"expected,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnnotationRemoval) Reset() {
+	*x = AnnotationRemoval{}
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnnotationRemoval) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnnotationRemoval) ProtoMessage() {}
+
+func (x *AnnotationRemoval) ProtoReflect() protoreflect.Message {
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnnotationRemoval.ProtoReflect.Descriptor instead.
+func (*AnnotationRemoval) Descriptor() ([]byte, []int) {
+	return file_infrapad_v1alpha1_infrapad_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *AnnotationRemoval) GetBlockNumber() int32 {
+	if x != nil {
+		return x.BlockNumber
+	}
+	return 0
+}
+
+func (x *AnnotationRemoval) GetMemberKey() string {
+	if x != nil {
+		return x.MemberKey
+	}
+	return ""
+}
+
+func (x *AnnotationRemoval) GetExpected() *Annotation {
+	if x != nil {
+		return x.Expected
+	}
+	return nil
+}
+
+// Adds a segment at a block or collection member.
+type AnnotationAddition struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	BlockNumber int32                  `protobuf:"varint,1,opt,name=block_number,json=blockNumber,proto3" json:"block_number,omitempty"`
+	// Collection member carrying the segment; empty for the record
+	// envelope (whole-block annotations only on collections).
+	MemberKey     string      `protobuf:"bytes,2,opt,name=member_key,json=memberKey,proto3" json:"member_key,omitempty"`
+	Annotation    *Annotation `protobuf:"bytes,3,opt,name=annotation,proto3" json:"annotation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnnotationAddition) Reset() {
+	*x = AnnotationAddition{}
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnnotationAddition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnnotationAddition) ProtoMessage() {}
+
+func (x *AnnotationAddition) ProtoReflect() protoreflect.Message {
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnnotationAddition.ProtoReflect.Descriptor instead.
+func (*AnnotationAddition) Descriptor() ([]byte, []int) {
+	return file_infrapad_v1alpha1_infrapad_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *AnnotationAddition) GetBlockNumber() int32 {
+	if x != nil {
+		return x.BlockNumber
+	}
+	return 0
+}
+
+func (x *AnnotationAddition) GetMemberKey() string {
+	if x != nil {
+		return x.MemberKey
+	}
+	return ""
+}
+
+func (x *AnnotationAddition) GetAnnotation() *Annotation {
+	if x != nil {
+		return x.Annotation
+	}
+	return nil
+}
+
+type ApplyAnnotationPatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Document      *Document              `protobuf:"bytes,1,opt,name=document,proto3" json:"document,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApplyAnnotationPatchResponse) Reset() {
+	*x = ApplyAnnotationPatchResponse{}
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplyAnnotationPatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplyAnnotationPatchResponse) ProtoMessage() {}
+
+func (x *ApplyAnnotationPatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_infrapad_v1alpha1_infrapad_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplyAnnotationPatchResponse.ProtoReflect.Descriptor instead.
+func (*ApplyAnnotationPatchResponse) Descriptor() ([]byte, []int) {
+	return file_infrapad_v1alpha1_infrapad_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *ApplyAnnotationPatchResponse) GetDocument() *Document {
+	if x != nil {
+		return x.Document
+	}
+	return nil
+}
+
 var File_infrapad_v1alpha1_infrapad_proto protoreflect.FileDescriptor
 
 const file_infrapad_v1alpha1_infrapad_proto_rawDesc = "" +
@@ -2121,7 +2352,26 @@ const file_infrapad_v1alpha1_infrapad_proto_rawDesc = "" +
 	"\x14infrapad.io/DocumentR\x06parent\x12(\n" +
 	"\rannotation_id\x18\x02 \x01(\tB\x03\xe0A\x02R\fannotationId\"T\n" +
 	"\x1fRemoveLogicalAnnotationResponse\x121\n" +
-	"\bdocument\x18\x01 \x01(\v2\x15.infrapad.v1.DocumentR\bdocument2\x9d\x11\n" +
+	"\bdocument\x18\x01 \x01(\v2\x15.infrapad.v1.DocumentR\bdocument\"\xd8\x01\n" +
+	"\x1bApplyAnnotationPatchRequest\x124\n" +
+	"\x06parent\x18\x01 \x01(\tB\x1c\xe0A\x02\xfaA\x16\n" +
+	"\x14infrapad.io/DocumentR\x06parent\x12?\n" +
+	"\bremovals\x18\x02 \x03(\v2\x1e.infrapad.v1.AnnotationRemovalB\x03\xe0A\x01R\bremovals\x12B\n" +
+	"\tadditions\x18\x03 \x03(\v2\x1f.infrapad.v1.AnnotationAdditionB\x03\xe0A\x01R\tadditions\"\x99\x01\n" +
+	"\x11AnnotationRemoval\x12&\n" +
+	"\fblock_number\x18\x01 \x01(\x05B\x03\xe0A\x02R\vblockNumber\x12\"\n" +
+	"\n" +
+	"member_key\x18\x02 \x01(\tB\x03\xe0A\x01R\tmemberKey\x128\n" +
+	"\bexpected\x18\x03 \x01(\v2\x17.infrapad.v1.AnnotationB\x03\xe0A\x02R\bexpected\"\x9e\x01\n" +
+	"\x12AnnotationAddition\x12&\n" +
+	"\fblock_number\x18\x01 \x01(\x05B\x03\xe0A\x02R\vblockNumber\x12\"\n" +
+	"\n" +
+	"member_key\x18\x02 \x01(\tB\x03\xe0A\x01R\tmemberKey\x12<\n" +
+	"\n" +
+	"annotation\x18\x03 \x01(\v2\x17.infrapad.v1.AnnotationB\x03\xe0A\x02R\n" +
+	"annotation\"Q\n" +
+	"\x1cApplyAnnotationPatchResponse\x121\n" +
+	"\bdocument\x18\x01 \x01(\v2\x15.infrapad.v1.DocumentR\bdocument2\xc2\x12\n" +
 	"\x0fInfrapadService\x12s\n" +
 	"\x0eCreateDocument\x12\".infrapad.v1.CreateDocumentRequest\x1a#.infrapad.v1.CreateDocumentResponse\"\x18\x82\xd3\xe4\x93\x02\x12:\x01*\"\r/v1/documents\x12p\n" +
 	"\vGetDocument\x12\x1f.infrapad.v1.GetDocumentRequest\x1a .infrapad.v1.GetDocumentResponse\"\x1e\x82\xd3\xe4\x93\x02\x18\x12\x16/v1/{name=documents/*}\x12m\n" +
@@ -2138,7 +2388,8 @@ const file_infrapad_v1alpha1_infrapad_proto_rawDesc = "" +
 	"\x10CreateAnnotation\x12$.infrapad.v1.CreateAnnotationRequest\x1a%.infrapad.v1.CreateAnnotationResponse\"E\x82\xd3\xe4\x93\x02?:\x01*\":/v1/{parent=documents/*}/blocks/{block_number}/annotations\x12\xa5\x01\n" +
 	"\x0eEditAnnotation\x12\".infrapad.v1.EditAnnotationRequest\x1a#.infrapad.v1.EditAnnotationResponse\"J\x82\xd3\xe4\x93\x02D:\x01*\"?/v1/{parent=documents/*}/blocks/{block_number}/annotations:edit\x12\xad\x01\n" +
 	"\x10RemoveAnnotation\x12$.infrapad.v1.RemoveAnnotationRequest\x1a%.infrapad.v1.RemoveAnnotationResponse\"L\x82\xd3\xe4\x93\x02F:\x01*\"A/v1/{parent=documents/*}/blocks/{block_number}/annotations:remove\x12\xac\x01\n" +
-	"\x17RemoveLogicalAnnotation\x12+.infrapad.v1.RemoveLogicalAnnotationRequest\x1a,.infrapad.v1.RemoveLogicalAnnotationResponse\"6\x82\xd3\xe4\x93\x020:\x01*\"+/v1/{parent=documents/*}/annotations:removeBBZ@github.com/infrapad/infrapad/proto/gen/go/infrapad/v1;infrapadv1b\x06proto3"
+	"\x17RemoveLogicalAnnotation\x12+.infrapad.v1.RemoveLogicalAnnotationRequest\x1a,.infrapad.v1.RemoveLogicalAnnotationResponse\"6\x82\xd3\xe4\x93\x020:\x01*\"+/v1/{parent=documents/*}/annotations:remove\x12\xa2\x01\n" +
+	"\x14ApplyAnnotationPatch\x12(.infrapad.v1.ApplyAnnotationPatchRequest\x1a).infrapad.v1.ApplyAnnotationPatchResponse\"5\x82\xd3\xe4\x93\x02/:\x01*\"*/v1/{parent=documents/*}/annotations:patchBBZ@github.com/infrapad/infrapad/proto/gen/go/infrapad/v1;infrapadv1b\x06proto3"
 
 var (
 	file_infrapad_v1alpha1_infrapad_proto_rawDescOnce sync.Once
@@ -2152,7 +2403,7 @@ func file_infrapad_v1alpha1_infrapad_proto_rawDescGZIP() []byte {
 	return file_infrapad_v1alpha1_infrapad_proto_rawDescData
 }
 
-var file_infrapad_v1alpha1_infrapad_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
+var file_infrapad_v1alpha1_infrapad_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_infrapad_v1alpha1_infrapad_proto_goTypes = []any{
 	(*Document)(nil),                        // 0: infrapad.v1.Document
 	(*Block)(nil),                           // 1: infrapad.v1.Block
@@ -2189,15 +2440,19 @@ var file_infrapad_v1alpha1_infrapad_proto_goTypes = []any{
 	(*RemoveAnnotationResponse)(nil),        // 32: infrapad.v1.RemoveAnnotationResponse
 	(*RemoveLogicalAnnotationRequest)(nil),  // 33: infrapad.v1.RemoveLogicalAnnotationRequest
 	(*RemoveLogicalAnnotationResponse)(nil), // 34: infrapad.v1.RemoveLogicalAnnotationResponse
-	(*timestamppb.Timestamp)(nil),           // 35: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                 // 36: google.protobuf.Struct
+	(*ApplyAnnotationPatchRequest)(nil),     // 35: infrapad.v1.ApplyAnnotationPatchRequest
+	(*AnnotationRemoval)(nil),               // 36: infrapad.v1.AnnotationRemoval
+	(*AnnotationAddition)(nil),              // 37: infrapad.v1.AnnotationAddition
+	(*ApplyAnnotationPatchResponse)(nil),    // 38: infrapad.v1.ApplyAnnotationPatchResponse
+	(*timestamppb.Timestamp)(nil),           // 39: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                 // 40: google.protobuf.Struct
 }
 var file_infrapad_v1alpha1_infrapad_proto_depIdxs = []int32{
-	35, // 0: infrapad.v1.Document.created_at:type_name -> google.protobuf.Timestamp
+	39, // 0: infrapad.v1.Document.created_at:type_name -> google.protobuf.Timestamp
 	1,  // 1: infrapad.v1.Document.blocks:type_name -> infrapad.v1.Block
-	35, // 2: infrapad.v1.Block.created_at:type_name -> google.protobuf.Timestamp
-	36, // 3: infrapad.v1.Block.record:type_name -> google.protobuf.Struct
-	36, // 4: infrapad.v1.Block.presentation:type_name -> google.protobuf.Struct
+	39, // 2: infrapad.v1.Block.created_at:type_name -> google.protobuf.Timestamp
+	40, // 3: infrapad.v1.Block.record:type_name -> google.protobuf.Struct
+	40, // 4: infrapad.v1.Block.presentation:type_name -> google.protobuf.Struct
 	1,  // 5: infrapad.v1.CreateDocumentRequest.blocks:type_name -> infrapad.v1.Block
 	0,  // 6: infrapad.v1.CreateDocumentResponse.document:type_name -> infrapad.v1.Document
 	0,  // 7: infrapad.v1.GetDocumentResponse.document:type_name -> infrapad.v1.Document
@@ -2210,7 +2465,7 @@ var file_infrapad_v1alpha1_infrapad_proto_depIdxs = []int32{
 	1,  // 14: infrapad.v1.GetBlockResponse.block:type_name -> infrapad.v1.Block
 	1,  // 15: infrapad.v1.ListBlocksResponse.blocks:type_name -> infrapad.v1.Block
 	1,  // 16: infrapad.v1.ListBlockHistoryResponse.blocks:type_name -> infrapad.v1.Block
-	36, // 17: infrapad.v1.SubmitBlockPayloadRequest.payload:type_name -> google.protobuf.Struct
+	40, // 17: infrapad.v1.SubmitBlockPayloadRequest.payload:type_name -> google.protobuf.Struct
 	0,  // 18: infrapad.v1.SubmitBlockPayloadResponse.document:type_name -> infrapad.v1.Document
 	26, // 19: infrapad.v1.Annotation.range:type_name -> infrapad.v1.AnnotationRange
 	25, // 20: infrapad.v1.CreateAnnotationRequest.annotation:type_name -> infrapad.v1.Annotation
@@ -2221,41 +2476,48 @@ var file_infrapad_v1alpha1_infrapad_proto_depIdxs = []int32{
 	25, // 25: infrapad.v1.RemoveAnnotationRequest.expected:type_name -> infrapad.v1.Annotation
 	0,  // 26: infrapad.v1.RemoveAnnotationResponse.document:type_name -> infrapad.v1.Document
 	0,  // 27: infrapad.v1.RemoveLogicalAnnotationResponse.document:type_name -> infrapad.v1.Document
-	2,  // 28: infrapad.v1.InfrapadService.CreateDocument:input_type -> infrapad.v1.CreateDocumentRequest
-	4,  // 29: infrapad.v1.InfrapadService.GetDocument:input_type -> infrapad.v1.GetDocumentRequest
-	11, // 30: infrapad.v1.InfrapadService.ListDocuments:input_type -> infrapad.v1.ListDocumentsRequest
-	6,  // 31: infrapad.v1.InfrapadService.ExportDocumentMarkdown:input_type -> infrapad.v1.ExportDocumentMarkdownRequest
-	8,  // 32: infrapad.v1.InfrapadService.PushDocumentMarkdown:input_type -> infrapad.v1.PushDocumentMarkdownRequest
-	13, // 33: infrapad.v1.InfrapadService.AddBlock:input_type -> infrapad.v1.AddBlockRequest
-	15, // 34: infrapad.v1.InfrapadService.UpdateBlock:input_type -> infrapad.v1.UpdateBlockRequest
-	17, // 35: infrapad.v1.InfrapadService.GetBlock:input_type -> infrapad.v1.GetBlockRequest
-	19, // 36: infrapad.v1.InfrapadService.ListBlocks:input_type -> infrapad.v1.ListBlocksRequest
-	23, // 37: infrapad.v1.InfrapadService.SubmitBlockPayload:input_type -> infrapad.v1.SubmitBlockPayloadRequest
-	21, // 38: infrapad.v1.InfrapadService.ListBlockHistory:input_type -> infrapad.v1.ListBlockHistoryRequest
-	27, // 39: infrapad.v1.InfrapadService.CreateAnnotation:input_type -> infrapad.v1.CreateAnnotationRequest
-	29, // 40: infrapad.v1.InfrapadService.EditAnnotation:input_type -> infrapad.v1.EditAnnotationRequest
-	31, // 41: infrapad.v1.InfrapadService.RemoveAnnotation:input_type -> infrapad.v1.RemoveAnnotationRequest
-	33, // 42: infrapad.v1.InfrapadService.RemoveLogicalAnnotation:input_type -> infrapad.v1.RemoveLogicalAnnotationRequest
-	3,  // 43: infrapad.v1.InfrapadService.CreateDocument:output_type -> infrapad.v1.CreateDocumentResponse
-	5,  // 44: infrapad.v1.InfrapadService.GetDocument:output_type -> infrapad.v1.GetDocumentResponse
-	12, // 45: infrapad.v1.InfrapadService.ListDocuments:output_type -> infrapad.v1.ListDocumentsResponse
-	7,  // 46: infrapad.v1.InfrapadService.ExportDocumentMarkdown:output_type -> infrapad.v1.ExportDocumentMarkdownResponse
-	10, // 47: infrapad.v1.InfrapadService.PushDocumentMarkdown:output_type -> infrapad.v1.PushDocumentMarkdownResponse
-	14, // 48: infrapad.v1.InfrapadService.AddBlock:output_type -> infrapad.v1.AddBlockResponse
-	16, // 49: infrapad.v1.InfrapadService.UpdateBlock:output_type -> infrapad.v1.UpdateBlockResponse
-	18, // 50: infrapad.v1.InfrapadService.GetBlock:output_type -> infrapad.v1.GetBlockResponse
-	20, // 51: infrapad.v1.InfrapadService.ListBlocks:output_type -> infrapad.v1.ListBlocksResponse
-	24, // 52: infrapad.v1.InfrapadService.SubmitBlockPayload:output_type -> infrapad.v1.SubmitBlockPayloadResponse
-	22, // 53: infrapad.v1.InfrapadService.ListBlockHistory:output_type -> infrapad.v1.ListBlockHistoryResponse
-	28, // 54: infrapad.v1.InfrapadService.CreateAnnotation:output_type -> infrapad.v1.CreateAnnotationResponse
-	30, // 55: infrapad.v1.InfrapadService.EditAnnotation:output_type -> infrapad.v1.EditAnnotationResponse
-	32, // 56: infrapad.v1.InfrapadService.RemoveAnnotation:output_type -> infrapad.v1.RemoveAnnotationResponse
-	34, // 57: infrapad.v1.InfrapadService.RemoveLogicalAnnotation:output_type -> infrapad.v1.RemoveLogicalAnnotationResponse
-	43, // [43:58] is the sub-list for method output_type
-	28, // [28:43] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	36, // 28: infrapad.v1.ApplyAnnotationPatchRequest.removals:type_name -> infrapad.v1.AnnotationRemoval
+	37, // 29: infrapad.v1.ApplyAnnotationPatchRequest.additions:type_name -> infrapad.v1.AnnotationAddition
+	25, // 30: infrapad.v1.AnnotationRemoval.expected:type_name -> infrapad.v1.Annotation
+	25, // 31: infrapad.v1.AnnotationAddition.annotation:type_name -> infrapad.v1.Annotation
+	0,  // 32: infrapad.v1.ApplyAnnotationPatchResponse.document:type_name -> infrapad.v1.Document
+	2,  // 33: infrapad.v1.InfrapadService.CreateDocument:input_type -> infrapad.v1.CreateDocumentRequest
+	4,  // 34: infrapad.v1.InfrapadService.GetDocument:input_type -> infrapad.v1.GetDocumentRequest
+	11, // 35: infrapad.v1.InfrapadService.ListDocuments:input_type -> infrapad.v1.ListDocumentsRequest
+	6,  // 36: infrapad.v1.InfrapadService.ExportDocumentMarkdown:input_type -> infrapad.v1.ExportDocumentMarkdownRequest
+	8,  // 37: infrapad.v1.InfrapadService.PushDocumentMarkdown:input_type -> infrapad.v1.PushDocumentMarkdownRequest
+	13, // 38: infrapad.v1.InfrapadService.AddBlock:input_type -> infrapad.v1.AddBlockRequest
+	15, // 39: infrapad.v1.InfrapadService.UpdateBlock:input_type -> infrapad.v1.UpdateBlockRequest
+	17, // 40: infrapad.v1.InfrapadService.GetBlock:input_type -> infrapad.v1.GetBlockRequest
+	19, // 41: infrapad.v1.InfrapadService.ListBlocks:input_type -> infrapad.v1.ListBlocksRequest
+	23, // 42: infrapad.v1.InfrapadService.SubmitBlockPayload:input_type -> infrapad.v1.SubmitBlockPayloadRequest
+	21, // 43: infrapad.v1.InfrapadService.ListBlockHistory:input_type -> infrapad.v1.ListBlockHistoryRequest
+	27, // 44: infrapad.v1.InfrapadService.CreateAnnotation:input_type -> infrapad.v1.CreateAnnotationRequest
+	29, // 45: infrapad.v1.InfrapadService.EditAnnotation:input_type -> infrapad.v1.EditAnnotationRequest
+	31, // 46: infrapad.v1.InfrapadService.RemoveAnnotation:input_type -> infrapad.v1.RemoveAnnotationRequest
+	33, // 47: infrapad.v1.InfrapadService.RemoveLogicalAnnotation:input_type -> infrapad.v1.RemoveLogicalAnnotationRequest
+	35, // 48: infrapad.v1.InfrapadService.ApplyAnnotationPatch:input_type -> infrapad.v1.ApplyAnnotationPatchRequest
+	3,  // 49: infrapad.v1.InfrapadService.CreateDocument:output_type -> infrapad.v1.CreateDocumentResponse
+	5,  // 50: infrapad.v1.InfrapadService.GetDocument:output_type -> infrapad.v1.GetDocumentResponse
+	12, // 51: infrapad.v1.InfrapadService.ListDocuments:output_type -> infrapad.v1.ListDocumentsResponse
+	7,  // 52: infrapad.v1.InfrapadService.ExportDocumentMarkdown:output_type -> infrapad.v1.ExportDocumentMarkdownResponse
+	10, // 53: infrapad.v1.InfrapadService.PushDocumentMarkdown:output_type -> infrapad.v1.PushDocumentMarkdownResponse
+	14, // 54: infrapad.v1.InfrapadService.AddBlock:output_type -> infrapad.v1.AddBlockResponse
+	16, // 55: infrapad.v1.InfrapadService.UpdateBlock:output_type -> infrapad.v1.UpdateBlockResponse
+	18, // 56: infrapad.v1.InfrapadService.GetBlock:output_type -> infrapad.v1.GetBlockResponse
+	20, // 57: infrapad.v1.InfrapadService.ListBlocks:output_type -> infrapad.v1.ListBlocksResponse
+	24, // 58: infrapad.v1.InfrapadService.SubmitBlockPayload:output_type -> infrapad.v1.SubmitBlockPayloadResponse
+	22, // 59: infrapad.v1.InfrapadService.ListBlockHistory:output_type -> infrapad.v1.ListBlockHistoryResponse
+	28, // 60: infrapad.v1.InfrapadService.CreateAnnotation:output_type -> infrapad.v1.CreateAnnotationResponse
+	30, // 61: infrapad.v1.InfrapadService.EditAnnotation:output_type -> infrapad.v1.EditAnnotationResponse
+	32, // 62: infrapad.v1.InfrapadService.RemoveAnnotation:output_type -> infrapad.v1.RemoveAnnotationResponse
+	34, // 63: infrapad.v1.InfrapadService.RemoveLogicalAnnotation:output_type -> infrapad.v1.RemoveLogicalAnnotationResponse
+	38, // 64: infrapad.v1.InfrapadService.ApplyAnnotationPatch:output_type -> infrapad.v1.ApplyAnnotationPatchResponse
+	49, // [49:65] is the sub-list for method output_type
+	33, // [33:49] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_infrapad_v1alpha1_infrapad_proto_init() }
@@ -2270,7 +2532,7 @@ func file_infrapad_v1alpha1_infrapad_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_infrapad_v1alpha1_infrapad_proto_rawDesc), len(file_infrapad_v1alpha1_infrapad_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   35,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

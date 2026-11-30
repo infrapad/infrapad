@@ -181,6 +181,33 @@ func annotationFromProto(field string, a *pb.Annotation) (content.Annotation, er
 	return out, nil
 }
 
+// annotationPatchFromProto converts a coordinated annotation patch request.
+// Missing segments are invalid; the controller validates the rest.
+func annotationPatchFromProto(req *pb.ApplyAnnotationPatchRequest) (controller.AnnotationPatch, error) {
+	var patch controller.AnnotationPatch
+	for n, removal := range req.GetRemovals() {
+		expected, err := annotationFromProto(fmt.Sprintf("removals.%d.expected", n), removal.GetExpected())
+		if err != nil {
+			return controller.AnnotationPatch{}, err
+		}
+		patch.Removals = append(patch.Removals, controller.AnnotationRemoval{
+			Destination: annotationDestination(removal.GetBlockNumber(), removal.GetMemberKey()),
+			Expected:    expected,
+		})
+	}
+	for n, addition := range req.GetAdditions() {
+		annotation, err := annotationFromProto(fmt.Sprintf("additions.%d.annotation", n), addition.GetAnnotation())
+		if err != nil {
+			return controller.AnnotationPatch{}, err
+		}
+		patch.Additions = append(patch.Additions, controller.AnnotationAddition{
+			Destination: annotationDestination(addition.GetBlockNumber(), addition.GetMemberKey()),
+			Annotation:  annotation,
+		})
+	}
+	return patch, nil
+}
+
 func blockNumberPtr(n model.BlockNumber) *model.BlockNumber {
 	parent := n
 	return &parent

@@ -210,7 +210,11 @@ func annotationError(op string, e *controller.AnnotationError) error {
 			metadata["location"] = validation.Location.String()
 		}
 		if code == codes.InvalidArgument {
-			details = append(details, badRequest(validation, "annotation"))
+			field := e.Field
+			if field == "" {
+				field = "annotation"
+			}
+			details = append(details, badRequest(validation, field))
 		}
 	}
 	details = append([]protoadapt.MessageV1{&errdetails.ErrorInfo{

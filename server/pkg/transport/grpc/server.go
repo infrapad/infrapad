@@ -331,3 +331,23 @@ func (s *Server) RemoveLogicalAnnotation(ctx context.Context, req *pb.RemoveLogi
 	}
 	return &pb.RemoveLogicalAnnotationResponse{Document: out}, nil
 }
+
+// ApplyAnnotationPatch atomically applies coordinated annotation removals
+// and additions and returns the refreshed document captured within the
+// mutation transaction.
+func (s *Server) ApplyAnnotationPatch(ctx context.Context, req *pb.ApplyAnnotationPatchRequest) (*pb.ApplyAnnotationPatchResponse, error) {
+	documentUID := documentUIDFromParent(req.GetParent())
+	patch, err := annotationPatchFromProto(req)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := s.ctrl.ApplyAnnotationPatch(ctx, documentUID, patch)
+	if err != nil {
+		return nil, rpcError("apply annotation patch", err)
+	}
+	out, err := documentToProto(doc)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "apply annotation patch: %v", err)
+	}
+	return &pb.ApplyAnnotationPatchResponse{Document: out}, nil
+}

@@ -222,11 +222,12 @@ service InfrapadService {
     // envelopes exposed by Block.record ("annotations" on the record
     // envelope and on collection members). Each operation changes one
     // segment (or, for RemoveLogicalAnnotation, every segment of one
-    // logical ID) of the latest live records, including generated blocks,
-    // atomically under the document mutation lock. Annotation-only changes
-    // are persisted in place: content and revision numbers are unchanged.
-    // There is no batching. Responses carry the refreshed document captured
-    // within the mutation transaction.
+    // logical ID; for ApplyAnnotationPatch, a coordinated set of segments)
+    // of the latest live records, including generated blocks, atomically
+    // under the document mutation lock. Annotation-only changes are
+    // persisted in place: content and revision numbers are unchanged.
+    // Responses carry the refreshed document captured within the mutation
+    // transaction.
     //
     // Failures use google.rpc.ErrorInfo with a stable reason
     // (INVALID_ANNOTATION, INELIGIBLE_ANNOTATION_TARGET,
@@ -273,6 +274,26 @@ service InfrapadService {
         returns (RemoveLogicalAnnotationResponse) {
         option (google.api.http) = {
             post: "/v1/{parent=documents/*}/annotations:remove"
+            body: "*"
+        };
+    }
+    // Atomically applies exact expected removals and targeted additions
+    // across blocks, collection members, and logical IDs (an edit is a
+    // removal plus an addition). Each removal must match a distinct stored
+    // segment exactly (ANNOTATION_MISMATCH otherwise); other segments
+    // sharing its ID are untouched. Every addition must target the current
+    // content, as for CreateAnnotation. Only the resulting state is
+    // validated: overlaps, enclosing opposite actions, and logical-ID
+    // action consistency across the document. Conflicting annotations are
+    // rejected, never trimmed or cleared. Unrelated annotations are
+    // preserved. ErrorInfo metadata identifies the failing item's block,
+    // member, and annotation ID where attributable; field violations are
+    // rooted at `removals.<n>.expected`, `additions.<n>.annotation`, or
+    // `additions`.
+    rpc ApplyAnnotationPatch(ApplyAnnotationPatchRequest)
+        returns (ApplyAnnotationPatchResponse) {
+        option (google.api.http) = {
+            post: "/v1/{parent=documents/*}/annotations:patch"
             body: "*"
         };
     }
@@ -482,3 +503,35 @@ message RemoveLogicalAnnotationRequest {
 }
 
 message RemoveLogicalAnnotationResponse { Document document = 1; }
+
+message ApplyAnnotationPatchRequest {
+    string parent = 1 [
+        (google.api.field_behavior) = REQUIRED,
+        (google.api.resource_reference).type = "infrapad.io/Document"
+    ];
+    repeated AnnotationRemoval removals = 2
+        [ (google.api.field_behavior) = OPTIONAL ];
+    repeated AnnotationAddition additions = 3
+        [ (google.api.field_behavior) = OPTIONAL ];
+}
+
+// Removes the stored segment equal to `expected` at a block or collection
+// member.
+message AnnotationRemoval {
+    int32 block_number = 1 [ (google.api.field_behavior) = REQUIRED ];
+    // Collection member carrying the segment; empty for the record envelope.
+    string member_key = 2 [ (google.api.field_behavior) = OPTIONAL ];
+    // The complete currently stored segment.
+    Annotation expected = 3 [ (google.api.field_behavior) = REQUIRED ];
+}
+
+// Adds a segment at a block or collection member.
+message AnnotationAddition {
+    int32 block_number = 1 [ (google.api.field_behavior) = REQUIRED ];
+    // Collection member carrying the segment; empty for the record
+    // envelope (whole-block annotations only on collections).
+    string member_key = 2 [ (google.api.field_behavior) = OPTIONAL ];
+    Annotation annotation = 3 [ (google.api.field_behavior) = REQUIRED ];
+}
+
+message ApplyAnnotationPatchResponse { Document document = 1; }

@@ -419,17 +419,46 @@ func TestAnnotationMutationValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = ValidateAnnotationMutation(candidate, "m1", &tc.introduced)
+			err = ValidateAnnotationMutation(candidate, []IntroducedAnnotation{{MemberKey: "m1", Annotation: tc.introduced}})
 			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			// Without an introduced segment (removals), only the shared rules apply.
 			if tc.want == ErrIneligibleAnnotationTarget || tc.want == ErrStaleAnnotationSource {
-				if err := ValidateAnnotationMutation(candidate, "m1", nil); err != nil {
+				if err := ValidateAnnotationMutation(candidate, nil); err != nil {
 					t.Fatalf("retained inactive segments rejected: %v", err)
 				}
 			}
 		})
+	}
+}
+
+// TestAnnotationMutationValidationMultiple checks that every introduced
+// segment of one candidate is strictly validated, with failures attributed
+// to the introduced segment's index.
+func TestAnnotationMutationValidationMultiple(t *testing.T) {
+	_, ct, record := newConversation(t)
+	view, err := CollectionView[msg](record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := view.Items[0].ContentValue.Body
+	valid := Annotation{ID: "x", Action: ActionHide, Path: "/content/body", Range: rangeOn(body, "middle")}
+	stale := Annotation{ID: "x", Action: ActionHide, Path: "/content/body", Range: rangeOn("older body", "older")}
+	candidate, err := NewCollection[msg](ct, []KeyedRecord{
+		NewKeyedItem(ct, "m1", ts, view.Items[0].ContentValue, []Annotation{valid}),
+		NewKeyedItem(ct, "m2", ts, view.Items[1].ContentValue, []Annotation{stale}),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateAnnotationMutation(candidate, []IntroducedAnnotation{{MemberKey: "m1", Annotation: valid}}); err != nil {
+		t.Fatalf("retained stale segment rejected: %v", err)
+	}
+	err = ValidateAnnotationMutation(candidate, []IntroducedAnnotation{{MemberKey: "m1", Annotation: valid}, {MemberKey: "m2", Annotation: stale}})
+	var introduced *IntroducedAnnotationError
+	if !errors.Is(err, ErrStaleAnnotationSource) || !errors.As(err, &introduced) || introduced.Index != 1 {
+		t.Fatalf("got %v, want stale failure of introduced segment 1", err)
 	}
 }
 

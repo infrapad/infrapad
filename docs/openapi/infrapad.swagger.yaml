@@ -130,6 +130,45 @@ paths:
             $ref: '#/definitions/InfrapadServicePushDocumentMarkdownBody'
       tags:
         - InfrapadService
+  /v1/{parent}/annotations:patch:
+    post:
+      summary: |-
+        Atomically applies exact expected removals and targeted additions
+        across blocks, collection members, and logical IDs (an edit is a
+        removal plus an addition). Each removal must match a distinct stored
+        segment exactly (ANNOTATION_MISMATCH otherwise); other segments
+        sharing its ID are untouched. Every addition must target the current
+        content, as for CreateAnnotation. Only the resulting state is
+        validated: overlaps, enclosing opposite actions, and logical-ID
+        action consistency across the document. Conflicting annotations are
+        rejected, never trimmed or cleared. Unrelated annotations are
+        preserved. ErrorInfo metadata identifies the failing item's block,
+        member, and annotation ID where attributable; field violations are
+        rooted at `removals.<n>.expected`, `additions.<n>.annotation`, or
+        `additions`.
+      operationId: InfrapadService_ApplyAnnotationPatch
+      responses:
+        "200":
+          description: A successful response.
+          schema:
+            $ref: '#/definitions/v1ApplyAnnotationPatchResponse'
+        default:
+          description: An unexpected error response.
+          schema:
+            $ref: '#/definitions/rpcStatus'
+      parameters:
+        - name: parent
+          in: path
+          required: true
+          type: string
+          pattern: documents/[^/]+
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/InfrapadServiceApplyAnnotationPatchBody'
+      tags:
+        - InfrapadService
   /v1/{parent}/annotations:remove:
     post:
       summary: |-
@@ -443,6 +482,19 @@ definitions:
         $ref: '#/definitions/v1Block'
     required:
       - block
+  InfrapadServiceApplyAnnotationPatchBody:
+    type: object
+    properties:
+      removals:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/v1AnnotationRemoval'
+      additions:
+        type: array
+        items:
+          type: object
+          $ref: '#/definitions/v1AnnotationAddition'
   InfrapadServiceCreateAnnotationBody:
     type: object
     properties:
@@ -550,9 +602,9 @@ definitions:
       the null value for the `Value` type union.
 
       A field of type `NullValue` with any value other than `0` is considered
-      invalid. Most ProtoJSON serializers will emit a Value with a `null_value` set
-      as a JSON `null` regardless of the integer value, and so will round trip to
-      a `0` value.
+      invalid. Most ProtoJSON serializers will emit a `Value` with a `null_value`
+      set as a JSON `null` regardless of the integer value, and so will round trip
+      to a `0` value.
 
        - NULL_VALUE: Null value.
   rpcStatus:
@@ -573,6 +625,23 @@ definitions:
     properties:
       block:
         $ref: '#/definitions/v1Block'
+  v1AnnotationAddition:
+    type: object
+    properties:
+      blockNumber:
+        type: integer
+        format: int32
+      memberKey:
+        type: string
+        description: |-
+          Collection member carrying the segment; empty for the record
+          envelope (whole-block annotations only on collections).
+      annotation:
+        $ref: '#/definitions/infrapadV1Annotation'
+    description: Adds a segment at a block or collection member.
+    required:
+      - blockNumber
+      - annotation
   v1AnnotationRange:
     type: object
     properties:
@@ -587,6 +656,30 @@ definitions:
     description: |-
       Half-open UTF-8 byte range [start, end) into the canonical source
       Markdown, with the fingerprint ("sha256:<hex>") of the complete source.
+  v1AnnotationRemoval:
+    type: object
+    properties:
+      blockNumber:
+        type: integer
+        format: int32
+      memberKey:
+        type: string
+        description: Collection member carrying the segment; empty for the record
+          envelope.
+      expected:
+        $ref: '#/definitions/infrapadV1Annotation'
+        description: The complete currently stored segment.
+    description: |-
+      Removes the stored segment equal to `expected` at a block or collection
+      member.
+    required:
+      - blockNumber
+      - expected
+  v1ApplyAnnotationPatchResponse:
+    type: object
+    properties:
+      document:
+        $ref: '#/definitions/v1Document'
   v1Block:
     type: object
     properties:
