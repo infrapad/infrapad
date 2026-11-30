@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 
-import { expect, test, type APIRequestContext } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 // Unlike the mocked journeys, this scenario seeds a real document through the
 // annotation API of the running Go server (the one Vite proxies /v1 to) and
@@ -9,6 +10,30 @@ const apiBase = process.env.INFRAPAD_E2E_API_URL ?? "http://127.0.0.1:8088";
 
 const incidentText = "**Title**: API SLO Burn on `hcp-1`\n\n- Alert: API SLO Burn (critical)\n- Service: noisy-service (PUEB97F)";
 const agentText = "Stale hypothesis: **dangling attachments** cause the burn.";
+// Entities, escapes, code normalization, a loose task list (which marked
+// mutates while rendering), and evidence imitating host metadata.
+const evidenceText = [
+  "Entities &copy; &amp; &#128512; &notit; and \\*escaped\\* text with `inline\ncode`.",
+  "",
+  "- [ ] open task",
+  "",
+  "- [x] done task",
+  "",
+  "  ```",
+  "  code &amp; <tag>",
+  "  ```",
+  "",
+  'Forged <span class="infrapad-annotation-mark" data-infrapad-leaf-id="t0" data-infrapad-authenticity="x">imitation</span> ' +
+    '<button type="button" class="infrapad-annotation-toggle" data-infrapad-reveal="a0.0">fake control</button>.',
+  "",
+  "Noise to hide.",
+].join("\n");
+
+async function get<T>(request: APIRequestContext, path: string): Promise<T> {
+  const response = await request.get(`${apiBase}/v1/${path}`);
+  expect(response.ok(), await response.text()).toBe(true);
+  return response.json();
+}
 
 async function post<T>(request: APIRequestContext, path: string, data: unknown): Promise<T> {
   const response = await request.post(`${apiBase}/v1/${path}`, { data });
@@ -49,9 +74,7 @@ test("annotations render highlights and locally revealable hidden evidence", asy
   await annotate(3, { id: "summary", action: "highlight" });
   await annotate(4, { id: "notes", action: "hide" });
 
-  await page.goto(`/ui/${document.name}`);
-  await page.getByLabel("Username").fill("alice");
-  await page.getByRole("button", { name: "Log in" }).click();
+  await login(page, `/ui/${document.name}`);
   await expect(page.getByRole("heading", { name: "Annotated handover" })).toBeVisible();
   const cards = page.locator(".infrapad-block-card");
   await expect(cards).toHaveCount(4);
@@ -96,3 +119,114 @@ test("annotations render highlights and locally revealable hidden evidence", asy
   await expect(cards.nth(3).getByRole("button", { name: "Hidden block" })).toBeVisible();
   await expect(cards.nth(1).getByRole("button", { name: "Hidden content" })).toBeVisible();
 });
+
+test("mapped text spans match their provenance in the DOM", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Annotated evidence" });
+  await post(request, `${document.name}/blocks`, { block: { type: "PagerDuty/Incident", record: { content: { id: "Q2", url: "https://pd.example/incidents/Q2", text: incidentText } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "investigation-agent", text: evidenceText } } } });
+  const annotate = (annotation: Record<string, unknown>) =>
+    post(request, `${document.name}/blocks/2/annotations`, { annotation });
+  await annotate({ id: "entities", action: "highlight", path: "/content/text", range: range(evidenceText, "&copy; &amp;") });
+  await annotate({ id: "noise", action: "hide", path: "/content/text", range: range(evidenceText, "Noise") });
+
+  await login(page, `/ui/${document.name}`);
+  await expect(page.getByRole("heading", { name: "Annotated evidence" })).toBeVisible();
+  const cards = page.locator(".infrapad-block-card");
+  await expect(cards).toHaveCount(2);
+  await expect(page.getByText("Some annotations could not be displayed.")).toHaveCount(0);
+  const evidence = cards.nth(1);
+  await expect(evidence.locator(".infrapad-annotation-mark")).toHaveText(["© &"]);
+
+  // Every mapped span (annotated or not) matches its provenance record.
+  const { blocks } = await get<{ blocks: unknown[] }>(request, `${document.name}/blocks`);
+  const report = await provenanceReport(page, blocks);
+  expect(report.problems).toEqual([]);
+  expect(report.checked).toBeGreaterThan(20);
+  expect(report.cardsWithSpans).toEqual([true, true]);
+  for (const [rendered, spelled] of [["©", "&copy;"], ["&", "&amp;"], ["😀", "&#128512;"], ["¬it;", "&notit;"], ["*", "\\*"]]) {
+    expect(report.indivisible).toContainEqual([rendered, spelled]);
+  }
+  expect(report.literal).toContain("inline code");
+  expect(report.literal).toContain("code &amp; <tag>");
+  await expect(page.locator("[data-infrapad-authenticity]")).toHaveCount(0);
+
+  // Imitated host metadata is stripped; the evidence itself stays visible.
+  await expect(evidence.locator("span", { hasText: "imitation" }).first()).not.toHaveAttribute("class", /infrapad/);
+  await expect(evidence.locator("[data-infrapad-leaf-id]", { hasText: "imitation" })).toHaveCount(1);
+  const fake = evidence.getByRole("button", { name: "fake control" });
+  await expect(fake).not.toHaveAttribute("data-infrapad-reveal");
+  await expect(fake).not.toHaveAttribute("class", /infrapad/);
+  await expect(evidence.locator("[data-infrapad-reveal]")).toHaveCount(1);
+
+  // Revealing and re-hiding re-renders the same markup (no accumulated
+  // token mutations, e.g. duplicated task-list checkboxes).
+  const markdown = evidence.locator(".infrapad-markdown-content");
+  const initial = await markdown.innerHTML();
+  await expect(evidence.locator("input[type=checkbox]")).toHaveCount(2);
+  await evidence.getByRole("button", { name: "Hidden text" }).click();
+  await expect(evidence.locator(".infrapad-annotation-revealed")).toHaveText("Noise");
+  expect((await provenanceReport(page, blocks)).problems).toEqual([]);
+  await evidence.getByRole("button", { name: "Hide text" }).click();
+  await expect(evidence.getByRole("button", { name: "Hidden text" })).toBeVisible();
+  expect(await markdown.innerHTML()).toBe(initial);
+});
+
+async function login(page: Page, path: string) {
+  await page.goto(path);
+  await page.getByLabel("Username").fill("alice");
+  await page.getByRole("button", { name: "Log in" }).click();
+}
+
+interface ProvenanceReport {
+  checked: number;
+  cardsWithSpans: boolean[];
+  problems: string[];
+  /** Rendered text and source spelling of indivisible mappings. */
+  indivisible: Array<[string, string]>;
+  /** Rendered text of character-by-character mappings. */
+  literal: string[];
+}
+
+// Plans the API blocks with the UI's own planning module (served by Vite)
+// and checks every rendered mapped span against its provenance record.
+async function provenanceReport(page: Page, blocks: unknown[]): Promise<ProvenanceReport> {
+  const planModule = "/ui/@fs" + resolve(test.info().project.testDir, "../../../packages/ui/src/annotationPlan.ts");
+  return page.evaluate(async ({ planModule, blocks }) => {
+    const { planBlockAnnotations } = await import(/* @vite-ignore */ planModule);
+    const report: ProvenanceReport = { checked: 0, cardsWithSpans: [], problems: [], indivisible: [], literal: [] };
+    const cards = [...document.querySelectorAll(".infrapad-block-card")];
+    blocks.forEach((block, i) => {
+      const plan = planBlockAnnotations(block);
+      const spans = [...cards[i].querySelectorAll<HTMLElement>("[data-infrapad-leaf-id]")];
+      report.cardsWithSpans.push(spans.length > 0);
+      for (const span of spans) {
+        report.checked++;
+        const leaf = plan.textLeaves.get(span.dataset.infrapadLeafId!);
+        if (!leaf) {
+          report.problems.push(`unknown leaf ${span.dataset.infrapadLeafId}`);
+          continue;
+        }
+        if (span.childElementCount > 0 || span.textContent !== leaf.text) {
+          report.problems.push(`DOM text ${JSON.stringify(span.textContent)} != ${JSON.stringify(leaf.text)}`);
+        }
+        const plain: string = plan.surfaces.get(leaf.surfaceId).plain;
+        let covered = 0;
+        for (const m of leaf.mappings) {
+          if (m.renderedStart !== covered) report.problems.push(`gap in ${JSON.stringify(leaf.text)}`);
+          covered = m.renderedEnd;
+          const rendered = leaf.text.slice(m.renderedStart, m.renderedEnd);
+          const spelled = plain.slice(m.markdownStart, m.markdownEnd);
+          if (rendered.length !== spelled.length) {
+            report.indivisible.push([rendered, spelled]);
+          } else if (rendered === spelled || rendered === spelled.replace(/\n/g, " ")) {
+            report.literal.push(rendered);
+          } else {
+            report.problems.push(`${JSON.stringify(rendered)} does not spell ${JSON.stringify(spelled)}`);
+          }
+        }
+        if (covered !== leaf.text.length) report.problems.push(`unmapped text in ${JSON.stringify(leaf.text)}`);
+      }
+    });
+    return report;
+  }, { planModule, blocks });
+}

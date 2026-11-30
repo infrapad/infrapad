@@ -29,7 +29,7 @@ import { blockContent, blockTimestamp } from "./api.js";
 import type { InfrapadBlock, InfrapadDocument } from "./api.js";
 import { useInfrapadClient } from "./infrapadClient.js";
 import BlockRevisionsPanel, { formatDate } from "./BlockRevisionsPanel.js";
-import { recordAnnotations } from "./annotationRendering.js";
+import { recordAnnotations } from "./annotationPlan.js";
 import { AnnotationsWarning, BlockPresentation } from "./Presentation.js";
 import type { LabelMatcher, QueryResults } from "./alertsData.js";
 import LokiLogs from "./LokiLogs.js";
@@ -189,7 +189,9 @@ function renderBlockContent(block: InfrapadBlock) {
   if (!specialized) return <BlockPresentation block={block} />;
   return (
     <>
-      {recordAnnotations(block.record).sources.length > 0 && <AnnotationsWarning />}
+      {recordAnnotations(block.record).sources.length > 0 && (
+        <AnnotationsWarning />
+      )}
       {specialized}
     </>
   );
@@ -228,7 +230,11 @@ function HiddenBlockBody({ children }: { children: ReactNode }) {
     </button>
   );
   if (!revealed) {
-    return <div className="infrapad-annotation-unit infrapad-annotation-unit--hidden">{toggle}</div>;
+    return (
+      <div className="infrapad-annotation-unit infrapad-annotation-unit--hidden">
+        {toggle}
+      </div>
+    );
   }
   return (
     <div className="infrapad-annotation-unit infrapad-annotation-unit--revealed">
@@ -241,13 +247,18 @@ function HiddenBlockBody({ children }: { children: ReactNode }) {
 function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
   const [showRevisions, setShowRevisions] = useState(false);
   const timestamp = blockTimestamp(block);
-  const blockEffect = recordAnnotations(block.record).block?.action;
+  const blockAnnotationEffect = recordAnnotations(block.record).block?.action;
   const content = renderBlockContent(block);
 
   return (
     <Card
       isCompact
-      className={"infrapad-block-card" + (blockEffect === "highlight" ? " infrapad-block-card--highlighted" : "")}
+      className={
+        "infrapad-block-card" +
+        (blockAnnotationEffect === "highlight"
+          ? " infrapad-block-card--highlighted"
+          : "")
+      }
     >
       <CardHeader
         className="infrapad-block-header"
@@ -265,7 +276,13 @@ function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
                 {showRevisions ? " ▾" : " ▸"}
               </Button>
               {timestamp && (
-                <> · <time dateTime={timestamp} title="Event time">{formatDate(timestamp)}</time></>
+                <>
+                  {" "}
+                  ·{" "}
+                  <time dateTime={timestamp} title="Event time">
+                    {formatDate(timestamp)}
+                  </time>
+                </>
               )}
               {block.authorId && <> · {block.authorId}</>}
             </span>
@@ -277,10 +294,18 @@ function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
           <Label color="purple" isCompact>
             {blockTypeLabel(block.type)}
           </Label>
-          {blockEffect === "highlight" && <span className="infrapad-annotation-label">Highlighted</span>}
+          {blockAnnotationEffect === "highlight" && (
+            <span className="infrapad-annotation-label">Highlighted</span>
+          )}
         </div>
       </CardHeader>
-      <CardBody>{blockEffect === "hide" ? <HiddenBlockBody>{content}</HiddenBlockBody> : content}</CardBody>
+      <CardBody>
+        {blockAnnotationEffect === "hide" ? (
+          <HiddenBlockBody>{content}</HiddenBlockBody>
+        ) : (
+          content
+        )}
+      </CardBody>
       {showRevisions && (
         <CardBody className="infrapad-revisions-panel">
           <Title headingLevel="h4" size="md" className="pf-v6-u-mb-sm">

@@ -1,14 +1,10 @@
 import { marked } from "marked";
 import { describe, expect, it } from "vitest";
 
-import {
-  prepareBlockAnnotations,
-  renderAnnotatedMarkdown,
-  renderAnnotatedText,
-  type AnnotatedSurface,
-} from "../annotationRendering.js";
-import type { InfrapadAnnotation, InfrapadBlockRecord } from "../api.js";
-import { MarkdownMappingError } from "../markdownPositions.js";
+import { planBlockAnnotations, type BlockRenderPlan, type SurfacePlan } from "../annotationPlan.js";
+import { renderPlannedSurface } from "../annotationRendering.js";
+import type { InfrapadAnnotation, InfrapadBlockRecord, InfrapadPresentation } from "../api.js";
+import { MarkupProvenance } from "../markupProvenance.js";
 import { canonicalToPlain, flattenSourceSpans, indexToUtf8Offset, parseSourceMarkup } from "../sourceMarkup.js";
 
 // Mirrors the Slack/Conversation presenter: grouped consecutive authors,
@@ -52,10 +48,30 @@ function conversationBlock(annotations: Record<string, InfrapadAnnotation[]>, re
   };
 }
 
-function surface(block: ReturnType<typeof conversationBlock>): AnnotatedSurface {
-  const prepared = prepareBlockAnnotations(block);
+function textBlock(markdown: string, annotations: InfrapadAnnotation[] = []) {
+  return { record: { content: {}, annotations }, presentation: { cards: [{ markdown: src("/content/text", markdown) }] } };
+}
+
+function plan(block: { record: InfrapadBlockRecord; presentation: InfrapadPresentation }): BlockRenderPlan {
+  const prepared = planBlockAnnotations(block);
   expect(prepared.failed).toBe(false);
-  return prepared.cards![0].markdown;
+  return prepared;
+}
+
+function render(prepared: BlockRenderPlan, revealed: Iterable<string> = [], surface?: SurfacePlan): string {
+  return renderPlannedSurface(prepared, surface ?? prepared.cards![0].markdown, new Set(revealed), new MarkupProvenance());
+}
+
+// Host markup as the reader sees it: no authenticity tokens, mapped text
+// spans unwrapped.
+function visible(html: string): string {
+  return html.replace(/ data-infrapad-authenticity="[^"]*"/g, "").replace(/<span data-infrapad-leaf-id="[^"]*">([^<]*)<\/span>/g, "$1");
+}
+
+// Every mapped span of the HTML with its text.
+function mappedSpans(html: string): Array<{ id: string; html: string }> {
+  return [...html.matchAll(/<span data-infrapad-leaf-id="([^"]*)" data-infrapad-authenticity="[^"]*">([^<]*)<\/span>/g)]
+    .map(([, id, text]) => ({ id, html: text }));
 }
 
 describe("source mapping", () => {
@@ -77,11 +93,53 @@ describe("source mapping", () => {
     expect(plain.slice(canonicalToPlain(body, code) - 2, canonicalToPlain(body, code))).toBe("  ");
   });
 
-  it("renders unannotated Markdown exactly like the shared pipeline", () => {
-    const prepared = surface(conversationBlock({}));
-    const html = renderAnnotatedMarkdown(prepared, new Set());
-    expect(html).toBe(marked.parse(parseSourceMarkup(conversation).plain, { async: false }));
+  it("renders unannotated Markdown like the shared pipeline, with provenance for its text", () => {
+    const prepared = plan(conversationBlock({}));
+    const plain = prepared.surfaces.get("c0.markdown")!.plain;
+    const html = render(prepared);
+    expect(visible(html)).toBe(marked.parse(plain, { async: false }));
     expect(html).not.toContain("infrapad-source");
+
+    const spans = mappedSpans(html);
+    expect(spans.map((span) => span.id)).toEqual([...prepared.textLeaves.keys()]);
+    for (const { id, html: spanHtml } of spans) {
+      const leaf = prepared.textLeaves.get(id)!;
+      expect(spanHtml).toBe(leaf.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+      for (const m of leaf.mappings) {
+        expect(leaf.text.slice(m.renderedStart, m.renderedEnd)).toBe(plain.slice(m.markdownStart, m.markdownEnd));
+      }
+    }
+    // Syntax and link destinations have no provenance.
+    const texts = [...prepared.textLeaves.values()].map((leaf) => leaf.text);
+    expect(texts).toContain("Alice");
+    expect(texts.join("")).not.toContain("**");
+    expect(texts.join("")).not.toContain("https://e.com/d");
+  });
+
+  it("maps escapes, code normalization, and line breaks to their complete spelling", () => {
+    const markdown = "a \\*b\\* `x\ny`\r\nc\n\n- item\n\n  ```\n  code\n    more\n  ```\n";
+    const prepared = plan(textBlock(markdown));
+    const leaves = [...prepared.textLeaves.values()];
+    const spelled = (text: string) => leaves.flatMap((leaf) => leaf.mappings
+      .filter((m) => leaf.text.slice(m.renderedStart, m.renderedEnd) === text)
+      .map((m) => markdown.slice(m.markdownStart, m.markdownEnd)));
+    expect(spelled("*")).toEqual(["\\*", "\\*"]);
+    expect(spelled("\n")).toContain("\r\n");
+    // Code span newline folded to a space; code block without its indentation.
+    const codespan = leaves.find((leaf) => leaf.text === "x y")!;
+    expect(codespan.mappings).toEqual([{ renderedStart: 0, renderedEnd: 3, markdownStart: markdown.indexOf("x\ny"), markdownEnd: markdown.indexOf("x\ny") + 3 }]);
+    const code = leaves.find((leaf) => leaf.text === "code\n  more")!;
+    expect(code.mappings.map((m) => markdown.slice(m.markdownStart, m.markdownEnd))).toEqual(["code\n", "  more"]);
+  });
+
+  it("renders a plan repeatedly with identical output", () => {
+    const markdown = "- [ ] open\n\n- [x] done\n";
+    const prepared = plan(textBlock(markdown, [{ id: "h", action: "hide", path: "/content/text", range: range(markdown, 6, 10) }]));
+    const [occurrence] = prepared.occurrences.keys();
+    const first = visible(render(prepared));
+    render(prepared, [occurrence]);
+    expect(visible(render(prepared))).toBe(first);
+    expect(first.match(/type="checkbox"/g)).toHaveLength(2);
   });
 });
 
@@ -89,12 +147,12 @@ describe("annotation rendering", () => {
   it("highlights partial ranges by UTF-8 offsets without breaking formatting", () => {
     const text = bodies.m1;
     const second = text.indexOf("down", text.indexOf("down") + 1);
-    const html = renderAnnotatedMarkdown(surface(conversationBlock({ m1: [
+    const html = visible(render(plan(conversationBlock({ m1: [
       // From inside the bold word across UTF-8, code and into the link label.
       { id: "h1", action: "highlight", path: "/content/body", range: range(text, text.indexOf("own"), second + 2) },
       // Repeated text: only the last occurrence.
       { id: "h2", action: "highlight", path: "/content/body", range: range(text, text.length - 4, text.length) },
-    ] })), new Set());
+    ] }))));
     expect(html).toContain(
       'Is it <strong>d<mark class="infrapad-annotation-mark">own</mark></strong><mark class="infrapad-annotation-mark">? čau </mark>' +
       '<code><mark class="infrapad-annotation-mark">x</mark></code><mark class="infrapad-annotation-mark"> </mark>' +
@@ -102,18 +160,27 @@ describe("annotation rendering", () => {
     );
   });
 
+  it("keeps annotation wrappers outside mapped text spans", () => {
+    const text = bodies.m1;
+    const prepared = plan(conversationBlock({ m1: [{ id: "h", action: "highlight", path: "/content/body", range: range(text, 0, 5) }] }));
+    const html = render(prepared);
+    const [mark] = mappedSpans(html.slice(html.indexOf("<mark")));
+    expect(prepared.textLeaves.get(mark.id)!.text).toBe("Is it");
+    expect(html).toMatch(/<mark class="infrapad-annotation-mark" data-infrapad-authenticity="[^"]*"><span data-infrapad-leaf-id=/);
+  });
+
   it("collapses hidden units and text with occurrence-local reveal", () => {
     const text = bodies.m1;
-    const block = conversationBlock({
+    const prepared = plan(conversationBlock({
       m1: [{ id: "x", action: "hide", path: "/content/body", range: range(text, text.indexOf("*"), text.indexOf("č")) }],
       m2: [{ id: "y", action: "hide", path: "/content/attachments/@url:a" }],
       m3: [{ id: "z", action: "hide" }],
-    });
-    const prepared = surface(block);
-    const [textHide, firstAttachment, secondAttachment, memberHide] = prepared.occurrences;
-    expect(prepared.occurrences.map((o) => o.kind)).toEqual(["text", "unit", "unit", "unit"]);
+    }));
+    const occurrences = [...prepared.occurrences.values()];
+    const [textHide, firstAttachment, secondAttachment, memberHide] = occurrences;
+    expect(occurrences.map((o) => o.kind)).toEqual(["text", "unit", "unit", "unit"]);
 
-    const hidden = renderAnnotatedMarkdown(prepared, new Set());
+    const hidden = visible(render(prepared));
     // One inline placeholder replaces the range across bold text.
     expect(hidden).toContain(`Is it <strong><span class="infrapad-annotation-hidden">${toggle(textHide.id, "Hidden text")}</span></strong>čau`);
     expect(hidden.match(/Hidden content/g)).toHaveLength(2);
@@ -123,7 +190,7 @@ describe("annotation rendering", () => {
     expect(hidden).toContain("Checking.");
 
     // Revealing one duplicate-key attachment leaves the other hidden.
-    const revealed = renderAnnotatedMarkdown(prepared, new Set([textHide.id, firstAttachment.id]));
+    const revealed = visible(render(prepared, [textHide.id, firstAttachment.id]));
     expect(revealed).toContain(
       `Is it <strong>${toggle(textHide.id, "Hide text", true)}<span class="infrapad-annotation-revealed">down</span></strong>` +
       '<span class="infrapad-annotation-revealed">? </span>čau',
@@ -134,13 +201,23 @@ describe("annotation rendering", () => {
   });
 
   it("wraps mapped field values", () => {
-    const field = parseSourceMarkup(src("/content/id", "Q1"));
-    const html = renderAnnotatedText({
-      ...field,
-      spans: field.spans,
-      occurrences: [{ id: "o", annotationId: "h", action: "highlight", kind: "unit", start: 0, end: 2, label: "" }],
-    }, new Set());
-    expect(html).toBe('<span class="infrapad-annotation-unit infrapad-annotation-unit--highlight"><span class="infrapad-annotation-label">Highlighted</span>Q1</span>');
+    const prepared = plan({
+      record: { content: {}, annotations: [{ id: "h", action: "highlight", path: "/content/id" }] },
+      presentation: { cards: [{ fields: [{ label: "Incident", value: src("/content/id", "Q1") }, { label: "Other", value: "a <b>" }] }] },
+    });
+    const [highlighted, other] = prepared.cards![0].fields;
+    expect(visible(render(prepared, [], highlighted))).toBe(
+      '<span class="infrapad-annotation-unit infrapad-annotation-unit--highlight"><span class="infrapad-annotation-label">Highlighted</span>Q1</span>',
+    );
+    // Unannotated plain text is literal and still mapped.
+    const html = render(prepared, [], other);
+    const [span] = mappedSpans(html);
+    expect(visible(html)).toBe("a &lt;b&gt;");
+    expect(prepared.textLeaves.get(span.id)).toEqual({
+      surfaceId: "c0.f1",
+      text: "a <b>",
+      mappings: [{ renderedStart: 0, renderedEnd: 5, markdownStart: 0, markdownEnd: 5 }],
+    });
   });
 
   it("reports annotations that cannot be rendered, keeping whole-block effects", () => {
@@ -151,20 +228,27 @@ describe("annotation rendering", () => {
       { m1: [{ id: "u", action: "hide", path: "/content/body", range: { start: 17, end: 18, fingerprint: "" } }] }, // inside "č"
     ];
     for (const annotations of failing) {
-      const prepared = prepareBlockAnnotations(conversationBlock(annotations, { annotations: blockEffect }));
-      expect(prepared).toEqual({ block: { annotationId: "b", action: "highlight" }, failed: true });
+      const prepared = planBlockAnnotations(conversationBlock(annotations, { annotations: blockEffect }));
+      expect(prepared).toMatchObject({ block: { annotationId: "b", action: "highlight" }, failed: true });
+      expect(prepared.cards).toBeUndefined();
     }
-    const malformed = prepareBlockAnnotations({ ...conversationBlock({ m1: [{ id: "h", action: "highlight" }] }), presentation: { cards: [{ markdown: "<infrapad-source>" }] } });
+    const malformed = planBlockAnnotations({ ...conversationBlock({ m1: [{ id: "h", action: "highlight" }] }), presentation: { cards: [{ markdown: "<infrapad-source>" }] } });
     expect(malformed.failed).toBe(true);
     // Without annotations, malformed markup silently uses the Markdown body.
-    expect(prepareBlockAnnotations({ record: {}, presentation: { cards: [{ markdown: "</infrapad-source>" }] } })).toEqual({ failed: false });
+    const unmarked = planBlockAnnotations({ record: {}, presentation: { cards: [{ markdown: "</infrapad-source>" }] } });
+    expect(unmarked.cards).toBeUndefined();
+    expect(unmarked.failed).toBe(false);
 
-    // Positions that cannot be recovered fail instead of guessing.
-    const table = parseSourceMarkup(src("/content/text", "| a \\| b |\n|---|\n| c |"));
-    expect(() => renderAnnotatedMarkdown({
-      ...table,
-      occurrences: [{ id: "o", annotationId: "h", action: "highlight", kind: "text", start: 2, end: 3, label: "" }],
-    }, new Set())).toThrow(MarkdownMappingError);
+    // Positions that cannot be recovered fail instead of guessing...
+    const table = "| a \\| b |\n|---|\n| c |";
+    const unmappable = planBlockAnnotations(textBlock(table, [{ id: "h", action: "highlight", path: "/content/text", range: range(table, 2, 3) }]));
+    expect(unmappable.failed).toBe(true);
+    expect(unmappable.cards).toBeUndefined();
+    // ...and unannotated Markdown is rendered without provenance.
+    const unmapped = plan(textBlock(table));
+    expect(unmapped.cards![0].markdown.tokens).toBeUndefined();
+    expect(unmapped.textLeaves.size).toBe(0);
+    expect(render(unmapped)).toBe(marked.parse(table, { async: false }));
   });
 });
 

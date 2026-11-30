@@ -1,8 +1,9 @@
 // Host-owned declarative presentation primitives: fixed cards (title →
 // Markdown → labeled fields → labeled links) and the shared sanitized
 // Markdown renderer used for both card Markdown and fallback block bodies.
-// Card Markdown and field values carry host source mappings, rendered with
-// their annotations (annotationRendering.ts).
+// Card Markdown and field values carry host source mappings; they are
+// planned with their annotations (annotationPlan.ts) and rendered with
+// mapped text spans (annotationRendering.ts).
 // Components accept presentation/Markdown data only, never
 // integration-specific content schemas.
 
@@ -22,9 +23,11 @@ import { marked } from "marked";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 
-import { prepareBlockAnnotations, renderAnnotatedMarkdown, renderAnnotatedText } from "./annotationRendering.js";
+import { planBlockAnnotations } from "./annotationPlan.js";
+import type { BlockRenderPlan, CardPlan, SurfacePlan } from "./annotationPlan.js";
+import { renderPlannedSurface } from "./annotationRendering.js";
 import type { InfrapadBlock, InfrapadCard } from "./api.js";
-import { MarkdownMappingError } from "./markdownPositions.js";
+import { enforceHostMetadata, MarkupProvenance } from "./markupProvenance.js";
 
 /**
  * Renders a block through the host presentation path: nonempty
@@ -34,31 +37,34 @@ import { MarkdownMappingError } from "./markdownPositions.js";
  * applied by the block frame, not here.
  */
 export function BlockPresentation({ block }: { block: Pick<InfrapadBlock, "presentation" | "markdown" | "record"> }) {
-  const blockAnnotations = useMemo(() => prepareBlockAnnotations(block), [block.record, block.presentation]);
+  const plan = useMemo(() => planBlockAnnotations(block), [block.record, block.presentation]);
   const { revealed, containerProps } = useLocalReveal();
-  const renderedCards = useMemo(() => {
-    if (!blockAnnotations.cards) return undefined;
-    try {
-      return blockAnnotations.cards.map((annotatedCard): RenderedCard => ({
-        card: annotatedCard.card,
-        markdown: annotatedCard.card.markdown ? sanitizeHtml(renderAnnotatedMarkdown(annotatedCard.markdown, revealed)) : "",
-        fields: annotatedCard.fields.map((field) =>
-          field.occurrences.length > 0 ? { html: sanitizeHtml(renderAnnotatedText(field, revealed)) } : { text: field.plain }),
-      }));
-    } catch (err) {
-      if (err instanceof MarkdownMappingError) return null;
-      throw err;
-    }
-  }, [blockAnnotations, revealed]);
-  const annotationRenderingFailed = blockAnnotations.failed || renderedCards === null;
+  // Rendered from `plan`: its provenance table describes the mapped text
+  // spans (data-infrapad-leaf-id) of this HTML.
+  const renderedCards = useMemo(
+    () => plan.cards?.map((cardPlan) => renderCard(plan, cardPlan, revealed)),
+    [plan, revealed],
+  );
   return (
     <div {...containerProps}>
-      {annotationRenderingFailed && <AnnotationsWarning />}
+      {plan.failed && <AnnotationsWarning />}
       {renderedCards && renderedCards.length > 0
         ? <PresentationCards cards={renderedCards} />
         : <SafeMarkdown text={block.markdown ?? ""} />}
     </div>
   );
+}
+
+function renderCard(plan: BlockRenderPlan, cardPlan: CardPlan, revealed: ReadonlySet<string>): RenderedCard {
+  const render = (surfacePlan: SurfacePlan) => {
+    const provenance = new MarkupProvenance();
+    return sanitizeHtml(renderPlannedSurface(plan, surfacePlan, revealed, provenance), provenance);
+  };
+  return {
+    card: cardPlan.card,
+    markdown: cardPlan.card.markdown ? render(cardPlan.markdown) : "",
+    fields: cardPlan.fields.map(render),
+  };
 }
 
 /** Shown when some annotations of a block cannot be rendered safely. */
@@ -106,10 +112,10 @@ export function useLocalReveal() {
 
 interface RenderedCard {
   card: InfrapadCard;
-  /** Sanitized annotated Markdown HTML. */
+  /** Sanitized Markdown HTML. */
   markdown: string;
-  /** Plain text, or sanitized annotated HTML. */
-  fields: Array<{ text: string } | { html: string }>;
+  /** Sanitized field value HTML. */
+  fields: string[];
 }
 
 /** Renders presentation cards in their supplied order. */
@@ -141,7 +147,7 @@ function PresentationCard({ rendered }: { rendered: RenderedCard }) {
             <DescriptionListGroup key={i}>
               <DescriptionListTerm>{card.fields?.[i]?.label}</DescriptionListTerm>
               <DescriptionListDescription>
-                {"html" in field ? <SanitizedHtml html={field.html} inline /> : field.text}
+                <SanitizedHtml html={field} inline />
               </DescriptionListDescription>
             </DescriptionListGroup>
           ))}
@@ -191,13 +197,19 @@ export function renderSafeMarkdown(text: string): string {
 
 /**
  * Sanitizes rendered Markdown HTML with the shared link policy. Host
- * annotation wrappers and controls pass through the same sanitizer.
+ * annotation markup passes through the same sanitizer; reserved host
+ * metadata survives only on elements whose authenticity token matches `provenance`.
  */
-function sanitizeHtml(html: string): string {
-  return sanitizer().sanitize(html, {
-    FORBID_TAGS: ["form"],
-    FORBID_ATTR: ["action", "formaction", "target"],
-  });
+function sanitizeHtml(html: string, provenance?: MarkupProvenance): string {
+  sanitizingProvenance = provenance;
+  try {
+    return sanitizer().sanitize(html, {
+      FORBID_TAGS: ["form"],
+      FORBID_ATTR: ["action", "formaction", "target"],
+    });
+  } finally {
+    sanitizingProvenance = undefined;
+  }
 }
 
 /**
@@ -215,14 +227,17 @@ export function isSafeHref(href: string): boolean {
   }
 }
 
-// A dedicated DOMPurify instance keeps the link-policy hook from affecting
-// other sanitizer users.
+// A dedicated DOMPurify instance keeps the hooks from affecting other
+// sanitizer users.
 let purifier: DOMPurifyInstance | undefined;
+// Provenance of the HTML being sanitized (sanitization is synchronous).
+let sanitizingProvenance: MarkupProvenance | undefined;
 
 function sanitizer(): DOMPurifyInstance {
   if (!purifier) {
     purifier = DOMPurify(window);
     purifier.addHook("afterSanitizeAttributes", (node) => {
+      enforceHostMetadata(node, sanitizingProvenance);
       const tag = node.nodeName.toLowerCase();
       if (tag !== "a" && tag !== "area") return;
       for (const attr of ["href", "xlink:href"]) {
