@@ -40,11 +40,22 @@ export interface MarkdownExtent {
   max: number;
 }
 
+/** Half-open UTF-16 interval of the Markdown input. */
+export interface MarkdownInterval {
+  start: number;
+  end: number;
+}
+
 export interface MarkdownMapping {
   /** Tokens lexed with the shared marked options. */
   tokens: TokensList;
   leaves: WeakMap<Token, MarkdownLeaf>;
   extents: WeakMap<Token, MarkdownExtent>;
+  /**
+   * Input spelling content rendered without provenance (raw HTML with
+   * text, images), in input order. Selections cannot cover it.
+   */
+  opaque: MarkdownInterval[];
 }
 
 /** The Markdown could not be mapped; render it without positions. */
@@ -56,7 +67,7 @@ export function mapMarkdownPositions(markdown: string): MarkdownMapping {
   const tokens = marked.lexer(text);
   const mapper = new PositionMapper(input);
   mapper.blocks(tokens, text, identitySpelling(text.length));
-  return { tokens, leaves: mapper.leaves, extents: mapper.extents };
+  return { tokens, leaves: mapper.leaves, extents: mapper.extents, opaque: mapper.opaque };
 }
 
 /** Mapping of a plain-text value, where every character is literal. */
@@ -139,6 +150,7 @@ function fail(message: string): never {
 class PositionMapper {
   leaves = new WeakMap<Token, MarkdownLeaf>();
   extents = new WeakMap<Token, MarkdownExtent>();
+  opaque: MarkdownInterval[] = [];
 
   constructor(private input: Spelling[]) {}
 
@@ -220,9 +232,14 @@ class PositionMapper {
           cursor = at + t.raw.length;
           break;
         }
-        case "html":
+        case "html": {
           if (RAW_TEXT_ELEMENT.test(token.raw)) fail("raw-text HTML element");
-        // falls through
+          const at = locate(token.raw);
+          if (htmlHasText(token.raw)) this.markOpaque(map, at, token.raw.length);
+          cursor = at + token.raw.length;
+          extent = { min: NO_EXTENT, max: NO_EXTENT };
+          break;
+        }
         case "hr": {
           cursor = locate(token.raw) + token.raw.length;
           extent = { min: NO_EXTENT, max: NO_EXTENT };
@@ -271,10 +288,14 @@ class PositionMapper {
         }
         case "html":
           if (RAW_TEXT_ELEMENT.test(token.raw)) fail("raw-text HTML element");
+          if (htmlHasText(token.raw)) this.markOpaque(map, pos, token.raw.length);
+          extent = { min: NO_EXTENT, max: NO_EXTENT };
+          break;
+        case "image":
+          this.markOpaque(map, pos, token.raw.length);
           extent = { min: NO_EXTENT, max: NO_EXTENT };
           break;
         case "br":
-        case "image":
           extent = { min: NO_EXTENT, max: NO_EXTENT };
           break;
         default:
@@ -285,6 +306,15 @@ class PositionMapper {
       pos += token.raw.length;
     }
     return merge(extents);
+  }
+
+  // Records `length` characters of the lexed text at `at` as opaque input.
+  private markOpaque(map: Spelling[], at: number, length: number) {
+    if (length === 0) return;
+    this.opaque.push({
+      start: this.input[map[at].start].start,
+      end: this.input[map[at + length - 1].end - 1].end,
+    });
   }
 
   // Text keeps character references, which the DOM decodes.
@@ -433,6 +463,11 @@ function alignLines(text: string, raw: string, map: Spelling[], at: number): Spe
     rawStart += rawLine.length + 1;
   }
   return result;
+}
+
+/** Raw HTML producing visible text (not only tags or comments). */
+function htmlHasText(raw: string): boolean {
+  return /\S/.test(raw.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, ""));
 }
 
 function merge(extents: MarkdownExtent[]): MarkdownExtent {

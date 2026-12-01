@@ -12,7 +12,7 @@ import type { Token, Tokens } from "marked";
 
 import type { InfrapadAnnotation, InfrapadBlock, InfrapadBlockRecord, InfrapadCard } from "./api.js";
 import { leafExtent, mapMarkdownPositions, MarkdownMappingError, plainTextLeaf } from "./markdownPositions.js";
-import type { MarkdownExtent, MarkdownLeaf, TextMapping } from "./markdownPositions.js";
+import type { MarkdownExtent, MarkdownInterval, MarkdownLeaf, TextMapping } from "./markdownPositions.js";
 import {
   canonicalToPlain,
   flattenSourceSpans,
@@ -22,7 +22,7 @@ import {
 } from "./sourceMarkup.js";
 import type { SourceSpan } from "./sourceMarkup.js";
 
-export type { TextMapping } from "./markdownPositions.js";
+export type { MarkdownInterval, TextMapping } from "./markdownPositions.js";
 
 /** Whole-block effect, applied around any block renderer. */
 export interface BlockAnnotationEffect {
@@ -60,7 +60,7 @@ export interface AnnotationSurface {
   spans: SourceSpan[];
 }
 
-/** One annotation segment applied to one source occurrence on a surface. */
+/** Local rendering occurrence of an annotation, possibly a run of whole-member segments. */
 export interface AnnotationOccurrence {
   /** Occurrence-local reveal key, unique within the block. */
   id: string;
@@ -75,6 +75,8 @@ export interface AnnotationOccurrence {
   end: number;
   /** Reveal-control label while hidden. */
   label: string;
+  /** Consecutive whole members combined into this local hidden occurrence. */
+  itemCount?: number;
 }
 
 /**
@@ -98,6 +100,11 @@ export interface SurfacePlan {
    * be mapped; it is then rendered without provenance.
    */
   tokens?: Token[];
+  /**
+   * Marker-free intervals rendered without provenance (raw HTML with text,
+   * images); a selection never completely covers a source containing them.
+   */
+  opaque: MarkdownInterval[];
 }
 
 export interface CardPlan {
@@ -135,6 +142,15 @@ export interface AnnotationFragmentToken {
   /** Carries the occurrence's label or reveal control. */
   control: boolean;
   tokens: Token[];
+}
+
+/**
+ * A run of list items hidden by one local occurrence. marked's list-item
+ * adapter renders just the first item when collapsed, all originals when
+ * revealed. This avoids empty bullets without changing the revealed list.
+ */
+export interface HiddenListItemRun extends Tokens.ListItem {
+  hiddenRun: { occurrenceId: string; items: Tokens.ListItem[] };
 }
 
 /** A mapped text leaf, rendered as a host span carrying its leaf ID. */
@@ -240,6 +256,7 @@ export function planBlockAnnotations(block: Pick<InfrapadBlock, "record" | "pres
 // Applies every source annotation to all spans mapping its exact path;
 // returns false if any cannot be rendered.
 function resolveOccurrences(plan: BlockRenderPlan, sources: SourceAnnotation[]): boolean {
+  const hiddenMembers: AnnotationOccurrence[] = [];
   for (const [n, { annotation, path }] of sources.entries()) {
     let matches = 0;
     for (const surface of plan.surfaces.values()) {
@@ -248,7 +265,7 @@ function resolveOccurrences(plan: BlockRenderPlan, sources: SourceAnnotation[]):
         const range = occurrenceRange(span, annotation);
         if (!range) return false;
         const id = `a${n}.${matches++}`;
-        plan.occurrences.set(id, {
+        const occurrence: AnnotationOccurrence = {
           id,
           annotationId: annotation.id,
           action: annotation.action,
@@ -256,12 +273,38 @@ function resolveOccurrences(plan: BlockRenderPlan, sources: SourceAnnotation[]):
           surfaceId: surface.id,
           label: annotation.range ? "Hidden text" : MEMBER_PATH.test(path) ? "Hidden item" : "Hidden content",
           ...range,
-        });
+        };
+        plan.occurrences.set(id, occurrence);
+        if (annotation.action === "hide" && !annotation.range && MEMBER_PATH.test(path)) hiddenMembers.push(occurrence);
       }
     }
     if (matches === 0) return false;
   }
+  combineHiddenMembers(plan, hiddenMembers);
   return true;
+}
+
+// Combine only adjacent whole members of the same logical hide annotation.
+// Source spans and stored segments remain separate; reveal is local to this
+// contiguous run, not every segment sharing the logical ID.
+function combineHiddenMembers(plan: BlockRenderPlan, hiddenMembers: AnnotationOccurrence[]): void {
+  for (const surface of plan.surfaces.values()) {
+    const members = hiddenMembers
+      .filter((o) => o.surfaceId === surface.id)
+      .sort((a, b) => a.start - b.start);
+    let run: AnnotationOccurrence | undefined;
+    for (const member of members) {
+      if (run && run.annotationId === member.annotationId && run.end <= member.start &&
+          surface.plain.slice(run.end, member.start).trim() === "") {
+        run.end = member.end;
+        run.itemCount = (run.itemCount ?? 1) + 1;
+        run.label = `Hidden items (${run.itemCount})`;
+        plan.occurrences.delete(member.id);
+      } else {
+        run = member;
+      }
+    }
+  }
 }
 
 const MEMBER_PATH = /^\/items\/@[^/]+$/;
@@ -284,17 +327,19 @@ function planSurface(plan: BlockRenderPlan, surfaceId: string): SurfacePlan {
     const token: Tokens.Text = { type: "text", raw: surface.plain, text: surface.plain };
     const leaf = plainTextLeaf(surface.plain);
     const planner = new SurfacePlanner(plan, surface, occurrences, new WeakMap([[token, leaf]]), new WeakMap([[token, leafExtent(leaf)]]));
-    return { surfaceId, tokens: planner.inlineContext([token]) };
+    return { surfaceId, tokens: planner.inlineContext([token]), opaque: [] };
   }
   let mapping;
   try {
     mapping = mapMarkdownPositions(surface.plain);
   } catch (err) {
-    if (err instanceof MarkdownMappingError && occurrences.length === 0) return { surfaceId };
+    if (err instanceof MarkdownMappingError && occurrences.length === 0) {
+      return { surfaceId, opaque: [{ start: 0, end: surface.plain.length }] };
+    }
     throw err;
   }
   const planner = new SurfacePlanner(plan, surface, occurrences, mapping.leaves, mapping.extents);
-  return { surfaceId, tokens: planner.blocks(mapping.tokens, true) };
+  return { surfaceId, tokens: planner.blocks(mapping.tokens, true), opaque: mapping.opaque };
 }
 
 /**
@@ -364,7 +409,7 @@ class SurfacePlanner {
       }
       case "list": {
         const t = token as Tokens.List;
-        return { ...t, items: t.items.map((item) => ({ ...item, tokens: this.blocks(item.tokens, item.loose) })) };
+        return { ...t, items: this.listItems(t.items) };
       }
       case "table": {
         const t = token as Tokens.Table;
@@ -375,6 +420,34 @@ class SurfacePlanner {
       default:
         return token;
     }
+  }
+
+  private listItems(items: Tokens.ListItem[]): Tokens.ListItem[] {
+    const result: Tokens.ListItem[] = [];
+    for (let i = 0; i < items.length;) {
+      const extent = this.extents.get(items[i]);
+      const occurrence = extent && extent.min >= 0 ? this.outermostUnit(extent) : undefined;
+      let j = i + 1;
+      if (occurrence?.itemCount) {
+        while (j < items.length) {
+          const next = this.extents.get(items[j]);
+          if (!next || next.min < 0 || this.outermostUnit(next) !== occurrence) break;
+          j++;
+        }
+      }
+      const planned = items.slice(i, j).map((item) => ({ ...item, tokens: this.blocks(item.tokens, item.loose) }));
+      if (planned.length > 1 && occurrence) {
+        const run: HiddenListItemRun = {
+          ...planned[0],
+          hiddenRun: { occurrenceId: occurrence.id, items: planned },
+        };
+        result.push(run);
+      } else {
+        result.push(...planned);
+      }
+      i = j;
+    }
+    return result;
   }
 
   private inline(token: Token): Token[] {

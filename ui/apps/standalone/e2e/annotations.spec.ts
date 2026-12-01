@@ -1,12 +1,21 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 // Unlike the mocked journeys, this scenario seeds a real document through the
 // annotation API of the running Go server (the one Vite proxies /v1 to) and
 // renders the server's tagged presentation.
 const apiBase = process.env.INFRAPAD_E2E_API_URL ?? "http://127.0.0.1:8088";
+
+// Caret browsing (F7 in desktop Chrome) makes non-editable text
+// keyboard-selectable for the keyboard capture scenario.
+test.use({
+  launchOptions: {
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+    args: ["--enable-caret-browsing"],
+  },
+});
 
 const incidentText = "**Title**: API SLO Burn on `hcp-1`\n\n- Alert: API SLO Burn (critical)\n- Service: noisy-service (PUEB97F)";
 const agentText = "Stale hypothesis: **dangling attachments** cause the burn.";
@@ -170,6 +179,222 @@ test("mapped text spans match their provenance in the DOM", async ({ page, reque
   await expect(evidence.getByRole("button", { name: "Hidden text" })).toBeVisible();
   expect(await markdown.innerHTML()).toBe(initial);
 });
+
+test("selections capture across blocks and annotations are managed per segment or logically", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Captured handover" });
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "a", text: "Alpha bravo **charlie** delta." } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "Core/Markdown", record: { content: { text: "Collapsed notes" } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "b", text: "Echo foxtrot golf." } } } });
+  await post(request, `${document.name}/blocks/2/annotations`, { annotation: { id: "old-hide", action: "hide" } });
+
+  await login(page, `/ui/${document.name}`);
+  const cards = page.locator(".infrapad-block-card");
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(1).getByRole("button", { name: "Hidden block" })).toBeVisible();
+
+  // Mouse selection from the middle of block 1, over the collapsed block 2,
+  // into block 3: one logical annotation with a segment per block.
+  await dragSelect(page, await textPoint(cards.nth(0), "bravo", "start"), await textPoint(cards.nth(2), "foxtrot", "end"));
+  const toolbar = page.getByRole("toolbar", { name: "Annotate selection" });
+  await toolbar.getByRole("button", { name: "Highlight" }).click();
+  await expect(cards.nth(1)).toHaveClass(/infrapad-block-card--highlighted/);
+  await expect(cards.nth(0).locator(".infrapad-annotation-mark")).toHaveText(["bravo ", "charlie", " delta."]);
+  await expect(cards.nth(2).locator(".infrapad-annotation-mark")).toHaveText(["Echo foxtrot"]);
+  await expect(cards.nth(1)).toContainText("Collapsed notes");
+  await expect(page.locator(".infrapad-annotation-feedback .pf-v6-c-alert")).toHaveCount(0);
+  const { blocks } = await get<{ blocks: Array<{ record: { annotations?: Array<{ id: string; action: string; path?: string }> } }> }>(request, `${document.name}/blocks`);
+  const stored = blocks.map((b) => b.record.annotations ?? []);
+  expect(stored.map((a) => a.length)).toEqual([1, 1, 1]);
+  const id = stored[0][0].id;
+  expect(stored.flat().every((a) => a.id === id && a.action === "highlight")).toBe(true);
+  expect(stored[1][0].path).toBeUndefined();
+
+  // Another segment with the same ID in block 1 must not duplicate its group.
+  await post(request, `${document.name}/blocks/1/annotations`, { annotation: {
+    id, action: "highlight", path: "/content/text", range: range("Alpha bravo **charlie** delta.", "Alpha"),
+  } });
+  await page.reload();
+
+  await cards.nth(1).getByRole("button", { name: /^Annotations \(1\)/ }).click();
+  const middleList = cards.nth(1).locator(".infrapad-annotations-list");
+  await expect(middleList.locator(":scope > li")).toHaveCount(1);
+  await expect(middleList).toContainText("4 segments in 3 blocks");
+  const middleSegments = middleList.locator(".infrapad-annotations-segments > li");
+  await expect(middleSegments).toHaveCount(4);
+  await expect(middleSegments.filter({ hasText: "outside current block" })).toHaveCount(3);
+
+  // External descriptions use their own block's sources. Their Remove link
+  // removes only that segment, even from another block's management list.
+  const external = middleSegments.filter({ hasText: "Text: “Echo foxtrot”" });
+  await expect(external).toContainText("outside current block");
+  await external.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(cards.nth(2).locator(".infrapad-annotation-mark")).toHaveCount(0);
+  await expect(middleList).toContainText("3 segments in 2 blocks");
+
+  // Local segment removal affects only block 2; the group no longer touches it.
+  await middleSegments.filter({ hasText: "Entire block" }).getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(cards.nth(1)).not.toHaveClass(/infrapad-block-card--highlighted/);
+  await expect(cards.nth(1).getByText("This block has no annotations.")).toBeVisible();
+  await expect(cards.nth(0).locator(".infrapad-annotation-mark")).toHaveCount(4);
+
+  // The group-level Remove deletes all remaining segments, not just one.
+  await cards.nth(0).getByRole("button", { name: /^Annotations \(1\)/ }).click();
+  const firstList = cards.nth(0).locator(".infrapad-annotations-list");
+  await expect(firstList.locator(":scope > li")).toHaveCount(1);
+  await expect(firstList.locator(".infrapad-annotations-segments > li")).toHaveCount(2);
+  await expect(firstList).toContainText("Text: “bravo **charlie** delta.”");
+  await expect(firstList).toContainText("2 segments in 1 block");
+  await expect(firstList.getByText("outside current block", { exact: false })).toHaveCount(0);
+  await firstList.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await expect(page.locator(".infrapad-annotation-mark")).toHaveCount(0);
+  await expect(cards.nth(0).getByText("This block has no annotations.")).toBeVisible();
+
+  // Whole-block header action on a block without presentation.
+  await cards.nth(1).getByRole("button", { name: "Hide block" }).click();
+  await expect(cards.nth(1).getByRole("button", { name: "Hidden block" })).toBeVisible();
+  // A single-segment annotation needs no scope choice or scope label.
+  await expect(middleList.locator(".infrapad-annotations-segments")).toHaveCount(0);
+  await expect(middleList.locator(".infrapad-annotations-scope")).toHaveCount(0);
+  await middleList.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(cards.nth(1)).toContainText("Collapsed notes");
+  await expect(cards.nth(1).getByText("This block has no annotations.")).toBeVisible();
+});
+
+test("consecutive hidden members share a local reveal control and count as one annotation", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Grouped hidden evidence" });
+  await post(request, `${document.name}/blocks`, {
+    block: { type: "Slack/Thread", record: { content: { url: "https://slack.example/archives/C1/p1792922400000000" } } },
+  });
+  const messages = Array.from({ length: 10 }, (_, i) => ({
+    ts: `${1792922400 + i * 60}.000000`, user: `U${i}`, user_name: `Author ${i}`, text: `Evidence ${i}`,
+  }));
+  const { document: generated } = await post<{ document: { blocks: Array<{ blockNumber: number; type: string }> } }>(
+    request, `${document.name}/blocks/1:submitPayload`, { payload: { messages } },
+  );
+  const conversation = generated.blocks.find((b) => b.type === "Slack/Conversation")!;
+  await post(request, `${document.name}/annotations:patch`, {
+    additions: messages.map((m, i) => ({
+      blockNumber: conversation.blockNumber,
+      memberKey: `slack-message:${m.ts}`,
+      annotation: i === 1
+        ? { id: "highlight", action: "highlight", path: "/content/body", range: range(m.text, "Evidence") }
+        : { id: i === 0 ? "first-hide" : "hidden-run", action: "hide" },
+    })),
+  });
+  await login(page, `/ui/${document.name}`);
+  const card = page.locator(".infrapad-block-card").filter({ has: page.getByText("Slack/Conversation", { exact: true }) });
+  const markdown = card.locator(".infrapad-markdown-content");
+  await expect(card.getByRole("button", { name: /^Annotations \(3\)/ })).toBeVisible();
+  await expect(markdown.locator("li")).toHaveCount(3);
+  await expect(markdown.getByRole("button", { name: "Hidden item", exact: true })).toHaveCount(1);
+  await markdown.getByRole("button", { name: "Hidden items (8)", exact: true }).click();
+  await expect(markdown.locator("li")).toHaveCount(10);
+  await expect(markdown.getByRole("button", { name: "Hide again", exact: true })).toBeFocused();
+  for (let i = 1; i < 10; i++) await expect(markdown).toContainText(`Evidence ${i}`);
+  await expect(markdown).not.toContainText("Evidence 0"); // Separate annotation stays hidden.
+  await markdown.getByRole("button", { name: "Hide again", exact: true }).click();
+  await expect(markdown.locator("li")).toHaveCount(3);
+  await expect(markdown.getByRole("button", { name: "Hidden items (8)", exact: true })).toBeFocused();
+  await card.getByRole("button", { name: /^Annotations \(3\)/ }).click();
+  const list = card.locator(".infrapad-annotations-list");
+  await expect(list.locator(":scope > li")).toHaveCount(3);
+  await expect(list.locator(".infrapad-annotations-segments > li")).toHaveCount(8);
+  await expect(list).toContainText("8 segments in 1 block");
+});
+
+test("keyboard capture, skipped content, non-optimistic saves, and rejected saves", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Capture feedback" });
+  const evidence = "Before words.\n\n<div>opaque words</div>\n\nAfter words.";
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "a", text: evidence } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "b", text: "Stale target text." } } } });
+
+  await login(page, `/ui/${document.name}`);
+  const cards = page.locator(".infrapad-block-card");
+  await expect(cards).toHaveCount(2);
+
+  // Saves are not optimistic: nothing changes until the server responds.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/annotations:patch", async (route) => {
+    await released;
+    await route.continue();
+  });
+  await dragSelect(page, await textPoint(cards.nth(0), "Before", "start"), await textPoint(cards.nth(0), "After words.", "end"));
+  const toolbar = page.getByRole("toolbar", { name: "Annotate selection" });
+  await expect(toolbar).toContainText("Part of the selection cannot be annotated.");
+  await toolbar.getByRole("button", { name: "Hide" }).click();
+  await expect(page.getByText("Saving annotations…")).toBeVisible();
+  await expect(cards.nth(0)).toContainText("Before words.");
+  await expect(cards.nth(0).getByRole("button", { name: "Hide block" })).toBeDisabled();
+  release();
+  // The opaque HTML is skipped (not bridged) and the warning stays.
+  await expect(cards.nth(0).getByRole("button", { name: "Hidden text" })).toHaveCount(2);
+  await expect(cards.nth(0)).toContainText("opaque words");
+  await expect(page.getByText("Some selected content could not be annotated and was skipped.")).toBeVisible();
+  await page.unroute("**/annotations:patch");
+
+  // The content changes behind the view: the stale save is rejected and
+  // the visible document stays unchanged until refreshed.
+  await request.put(`${apiBase}/v1/${document.name}/blocks/2`, {
+    data: { block: { type: "AIAgent/Message", record: { content: { agent: "b", text: "Fresh target text." } } } },
+  });
+  await keyboardSelect(page, cards.nth(1), "target");
+  await expect(toolbar).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(toolbar.getByRole("button", { name: "Highlight" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const failure = page.locator(".infrapad-annotation-feedback .pf-v6-c-alert.pf-m-danger");
+  await expect(failure).toContainText("the document changed");
+  await expect(cards.nth(1)).toContainText("Stale target text.");
+  await expect(cards.nth(1).locator(".infrapad-annotation-mark")).toHaveCount(0);
+  await failure.getByRole("button", { name: "Refresh document" }).click();
+  await expect(cards.nth(1)).toContainText("Fresh target text.");
+
+  // A fresh selection on the refreshed content saves.
+  await keyboardSelect(page, cards.nth(1), "target");
+  await expect(toolbar).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(cards.nth(1).locator(".infrapad-annotation-mark")).toHaveText(["target"]);
+});
+
+type Point = { x: number; y: number };
+
+// Viewport point at the start or end of the first occurrence of `needle` in
+// the element's text.
+async function textPoint(container: Locator, needle: string, edge: "start" | "end"): Promise<Point> {
+  return container.evaluate((root, { needle, edge }) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.textContent!.indexOf(needle);
+      if (at < 0) continue;
+      const range = document.createRange();
+      const index = edge === "start" ? at : at + needle.length - 1;
+      range.setStart(node, index);
+      range.setEnd(node, index + 1);
+      const rect = range.getBoundingClientRect();
+      return { x: edge === "start" ? rect.left + 1 : rect.right - 1, y: rect.top + rect.height / 2 };
+    }
+    throw new Error(`text ${needle} not found`);
+  }, { needle, edge });
+}
+
+async function dragSelect(page: Page, from: Point, to: Point) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+// Places the caret before `needle` and extends the selection over it with
+// Shift+ArrowRight (needs caret browsing, enabled for this file).
+async function keyboardSelect(page: Page, container: Locator, needle: string) {
+  const start = await textPoint(container, needle, "start");
+  await page.mouse.click(start.x - 1, start.y);
+
+  for (let i = 0; i < needle.length; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(needle);
+}
 
 async function login(page: Page, path: string) {
   await page.goto(path);

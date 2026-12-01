@@ -14,6 +14,7 @@ import type {
   AnnotationFragmentToken,
   AnnotationOccurrence,
   BlockRenderPlan,
+  HiddenListItemRun,
   MappedCodespanToken,
   MappedCodeToken,
   MappedTextToken,
@@ -40,7 +41,17 @@ export function renderPlannedSurface(
   // marked mutates tokens while rendering (e.g. loose task-list items);
   // render a copy so repeated renders of the plan stay identical.
   const tokens = structuredClone(surfacePlan.tokens);
-  const { defaults } = new Marked({ extensions: hostExtensions({ plan, revealed, provenance }) });
+  const { defaults } = new Marked({
+    extensions: hostExtensions({ plan, revealed, provenance }),
+    renderer: {
+      listitem(item) {
+        if (!("hiddenRun" in item)) return false; // Ordinary marked list item.
+        const { occurrenceId, items } = (item as HiddenListItemRun).hiddenRun;
+        const visible = revealed.has(occurrenceId) ? items : items.slice(0, 1);
+        return visible.map((original) => this.listitem(original)).join("");
+      },
+    },
+  });
   const parser = new Parser(defaults);
   return surface.format === "text" ? parser.parseInline(tokens) : parser.parse(tokens);
 }

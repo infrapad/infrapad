@@ -21,7 +21,7 @@ import {
   Spinner,
   Title,
 } from "@patternfly/react-core";
-import { useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import AlertsTimelineChart from "./AlertsTimelineChart.js";
@@ -29,8 +29,16 @@ import { blockContent, blockTimestamp } from "./api.js";
 import type { InfrapadBlock, InfrapadDocument } from "./api.js";
 import { useInfrapadClient } from "./infrapadClient.js";
 import BlockRevisionsPanel, { formatDate } from "./BlockRevisionsPanel.js";
+import {
+  AnnotationAuthoringProvider,
+  BlockAnnotationActions,
+  BlockAnnotationsList,
+  SelectionToolbar,
+  useAnnotationAuthoring,
+  useBlockSelectionContext,
+} from "./AnnotationAuthoring.js";
 import { recordAnnotations } from "./annotationPlan.js";
-import { AnnotationsWarning, BlockPresentation } from "./Presentation.js";
+import { AnnotationsWarning, BlockPresentation, useBlockRenderPlan } from "./Presentation.js";
 import type { LabelMatcher, QueryResults } from "./alertsData.js";
 import LokiLogs from "./LokiLogs.js";
 import type { LokiLogsContent } from "./lokiLogsData.js";
@@ -178,25 +186,6 @@ function AlertsMatcherBlockContent({
   );
 }
 
-/**
- * Render a single block's content: registered extension content goes
- * through the host presentation path (cards, else sanitized Markdown); the
- * stored AlertsMatcher timeline, TimeSeriesChart, and Loki/Logs are explicit
- * exceptions. Specialized renderers support whole-block annotations only.
- */
-function renderBlockContent(block: InfrapadBlock) {
-  const specialized = renderSpecializedBlockContent(block);
-  if (!specialized) return <BlockPresentation block={block} />;
-  return (
-    <>
-      {recordAnnotations(block.record).sources.length > 0 && (
-        <AnnotationsWarning />
-      )}
-      {specialized}
-    </>
-  );
-}
-
 function renderSpecializedBlockContent(block: InfrapadBlock) {
   if (block.type === "Prometheus/AlertsMatcher") {
     return <AlertsMatcherBlockContent content={blockContent(block)} />;
@@ -244,11 +233,24 @@ function HiddenBlockBody({ children }: { children: ReactNode }) {
   );
 }
 
-function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
+const BlockCard = memo(function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
   const [showRevisions, setShowRevisions] = useState(false);
+  const [showAnnotations, setShowAnnotations] = useState(false);
   const timestamp = blockTimestamp(block);
   const blockAnnotationEffect = recordAnnotations(block.record).block?.action;
-  const content = renderBlockContent(block);
+  const presentationPlan = useBlockRenderPlan(block);
+  const specialized = renderSpecializedBlockContent(block);
+  const body = useRef<HTMLDivElement>(null);
+  // Register provenance only for the presentation actually rendered below.
+  useBlockSelectionContext(block.blockNumber, body, specialized ? undefined : presentationPlan);
+  const content = specialized ? (
+    <>
+      {recordAnnotations(block.record).sources.length > 0 && <AnnotationsWarning />}
+      {specialized}
+    </>
+  ) : (
+    <BlockPresentation block={block} plan={presentationPlan} />
+  );
 
   return (
     <Card
@@ -265,6 +267,12 @@ function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
         actions={{
           actions: (
             <span className="infrapad-block-meta">
+              <BlockAnnotationActions
+                block={block}
+                showList={showAnnotations}
+                onToggleList={() => setShowAnnotations((prev) => !prev)}
+              />
+              {" · "}
               <Button
                 variant="link"
                 isInline
@@ -299,12 +307,22 @@ function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
           )}
         </div>
       </CardHeader>
+      {showAnnotations && (
+        <CardBody className="infrapad-annotations-panel">
+          <Title headingLevel="h4" size="md" className="pf-v6-u-mb-sm">
+            Annotations
+          </Title>
+          <BlockAnnotationsList block={block} />
+        </CardBody>
+      )}
       <CardBody>
-        {blockAnnotationEffect === "hide" ? (
-          <HiddenBlockBody>{content}</HiddenBlockBody>
-        ) : (
-          content
-        )}
+        <div ref={body} className="infrapad-block-body">
+          {blockAnnotationEffect === "hide" ? (
+            <HiddenBlockBody>{content}</HiddenBlockBody>
+          ) : (
+            content
+          )}
+        </div>
       </CardBody>
       {showRevisions && (
         <CardBody className="infrapad-revisions-panel">
@@ -316,7 +334,7 @@ function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
       )}
     </Card>
   );
-}
+});
 
 // ---- Page ----
 
@@ -346,6 +364,19 @@ export default function InfrapadDocDetailPage() {
     fetchDocument();
   }, [fetchDocument]);
 
+  // Reloads the document while keeping the current one visible.
+  const refreshDocument = useCallback(async () => {
+    if (!docId) return;
+    try {
+      const resp = await client.getDocument(docId);
+      if (resp.document) setDocument(resp.document);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to fetch document");
+    }
+  }, [docId, client]);
+
+  const { authoring, feedbackAlerts } = useAnnotationAuthoring(docId ?? "", document, setDocument, refreshDocument);
+
   if (loading) {
     return (
       <Bullseye>
@@ -354,7 +385,7 @@ export default function InfrapadDocDetailPage() {
     );
   }
 
-  if (error || !document) {
+  if (!document) {
     return (
       <PageSection>
         <EmptyState titleText={error ?? "Document not found"} headingLevel="h1">
@@ -433,11 +464,15 @@ export default function InfrapadDocDetailPage() {
             </EmptyStateBody>
           </EmptyState>
         ) : (
-          blocks.map((block) => (
-            <BlockCard key={block.blockNumber} block={block} docId={docId!} />
-          ))
+          <AnnotationAuthoringProvider value={authoring}>
+            {blocks.map((block) => (
+              <BlockCard key={block.blockNumber} block={block} docId={docId!} />
+            ))}
+            <SelectionToolbar />
+          </AnnotationAuthoringProvider>
         )}
       </div>
+      {feedbackAlerts}
     </PageSection>
   );
 }

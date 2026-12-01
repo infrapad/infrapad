@@ -200,6 +200,53 @@ describe("annotation rendering", () => {
     expect(revealed).toContain(toggle(secondAttachment.id, "Hidden content"));
   });
 
+  it("combines consecutive hidden members of one annotation, preserving the revealed list", () => {
+    const keys = ["m1", "m2", "m3", "m4", "m5"];
+    const prepared = plan({
+      record: { items: keys.map((key, i) => ({
+        key, timestamp: "", content: {},
+        annotations: [{ id: i < 2 ? key : "run", action: i === 1 ? "highlight" : "hide" }],
+      })) },
+      presentation: { cards: [{ markdown: keys.map((key) => member(key, key, `Evidence ${key}`)).join("") }] },
+    });
+    const hidden = visible(render(prepared));
+    expect(hidden.match(/<li>/g)).toHaveLength(3); // Not five bullets with empty hidden items.
+    expect(hidden.match(/Hidden item/g)).toHaveLength(2);
+    expect(hidden).toContain("Hidden items (3)");
+    expect(hidden).toContain("Evidence m2");
+    expect(hidden).not.toContain("Evidence m3");
+    const run = [...prepared.occurrences.values()].find((o) => o.itemCount === 3)!;
+    const revealed = visible(render(prepared, [run.id]));
+    expect(revealed.match(/<li>/g)).toHaveLength(5);
+    for (const key of keys.slice(1)) expect(revealed).toContain(`Evidence ${key}`);
+    expect(revealed).not.toContain("Evidence m1"); // Separate annotation stays collapsed.
+    expect(revealed.match(/Hide again/g)).toHaveLength(1);
+    expect(visible(render(prepared))).toBe(hidden);
+  });
+
+  it("combines same-author members but keeps nonconsecutive runs and distinct annotations independent", () => {
+    const prepared = plan(conversationBlock({
+      m1: [{ id: "run", action: "hide" }],
+      m2: [{ id: "run", action: "hide" }],
+      m3: [{ id: "other", action: "hide" }],
+    }));
+    const hidden = visible(render(prepared));
+    expect(hidden).toContain("Hidden items (2)");
+    const run = [...prepared.occurrences.values()].find((o) => o.itemCount === 2)!;
+    const revealed = visible(render(prepared, [run.id]));
+    expect(revealed).toContain("Alice");
+    expect(revealed).toContain("Checking.");
+    expect(revealed).not.toContain("Bob");
+    expect(revealed).toContain("Hidden item");
+
+    const separated = plan(conversationBlock({
+      m1: [{ id: "same", action: "hide" }],
+      m3: [{ id: "same", action: "hide" }],
+    }));
+    expect([...separated.occurrences.values()].every((o) => !o.itemCount)).toBe(true);
+    expect(visible(render(separated))).toContain("Checking.");
+  });
+
   it("wraps mapped field values", () => {
     const prepared = plan({
       record: { content: {}, annotations: [{ id: "h", action: "highlight", path: "/content/id" }] },

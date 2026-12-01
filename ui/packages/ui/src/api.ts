@@ -6,19 +6,34 @@ export interface InfraPadServices {
 /** Host-supplied fetch for document calls; ordinary fetch is the default. */
 export type InfraPadFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+/**
+ * Rejected API request. `status` is the HTTP status (409 for conflicts such
+ * as stale annotation expectations); `reason` is the ErrorInfo reason.
+ */
+export class InfrapadApiError extends Error {
+  constructor(message: string, readonly status: number, readonly reason?: string) {
+    super(message);
+  }
+}
+
 async function infrapadFetch<T>(
   baseUrl: string,
   path: string,
   hostFetch: InfraPadFetch,
+  body?: unknown,
 ): Promise<T> {
-  const res = await hostFetch(`${baseUrl.replace(/\/$/, "")}${path}`);
+  const url = `${baseUrl.replace(/\/$/, "")}${path}`;
+  const res = body === undefined
+    ? await hostFetch(url)
+    : await hostFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const msg =
-      (body as Record<string, string>).message ||
-      (body as Record<string, string>).error ||
-      `Infrapad API error (${res.status})`;
-    throw new Error(msg);
+    const error = (await res.json().catch(() => ({}))) as {
+      message?: string;
+      error?: string;
+      details?: Array<{ reason?: string }>;
+    };
+    const reason = error.details?.find((d) => typeof d.reason === "string")?.reason;
+    throw new InfrapadApiError(error.message || error.error || `Infrapad API error (${res.status})`, res.status, reason);
   }
   return res.json();
 }
@@ -178,4 +193,56 @@ export function listBlockHistory(
     `/documents/${encodeURIComponent(docId)}/blocks/${blockNumber}/history`,
     hostFetch,
   );
+}
+
+// ---- Annotation mutations ----
+// Mutations return the document captured inside their transaction.
+
+export interface AnnotationMutationResponse {
+  document: InfrapadDocument;
+}
+
+/** Destination of an annotation segment; an empty member key addresses the block envelope. */
+export interface AnnotationSegmentRef {
+  blockNumber: number;
+  memberKey: string;
+  annotation: InfrapadAnnotation;
+}
+
+/** Applies exact expected removals plus additions atomically across the document. */
+export function applyAnnotationPatch(
+  baseUrl: string,
+  docId: string,
+  patch: { removals: AnnotationSegmentRef[]; additions: AnnotationSegmentRef[] },
+  hostFetch: InfraPadFetch = fetch,
+): Promise<AnnotationMutationResponse> {
+  return infrapadFetch(baseUrl, `/documents/${encodeURIComponent(docId)}/annotations:patch`, hostFetch, {
+    removals: patch.removals.map((s) => ({ blockNumber: s.blockNumber, memberKey: s.memberKey, expected: s.annotation })),
+    additions: patch.additions.map((s) => ({ blockNumber: s.blockNumber, memberKey: s.memberKey, annotation: s.annotation })),
+  });
+}
+
+/** Removes one exactly matching stored segment; other segments sharing its ID stay. */
+export function removeAnnotation(
+  baseUrl: string,
+  docId: string,
+  segment: AnnotationSegmentRef,
+  hostFetch: InfraPadFetch = fetch,
+): Promise<AnnotationMutationResponse> {
+  return infrapadFetch(
+    baseUrl,
+    `/documents/${encodeURIComponent(docId)}/blocks/${segment.blockNumber}/annotations:remove`,
+    hostFetch,
+    { memberKey: segment.memberKey, expected: segment.annotation },
+  );
+}
+
+/** Removes every current live segment of a logical annotation in the document. */
+export function removeLogicalAnnotation(
+  baseUrl: string,
+  docId: string,
+  annotationId: string,
+  hostFetch: InfraPadFetch = fetch,
+): Promise<AnnotationMutationResponse> {
+  return infrapadFetch(baseUrl, `/documents/${encodeURIComponent(docId)}/annotations:remove`, hostFetch, { annotationId });
 }

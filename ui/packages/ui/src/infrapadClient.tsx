@@ -1,8 +1,12 @@
 import { createContext, type ReactNode, useContext } from "react";
 import {
+  applyAnnotationPatch,
   getDocument,
   listBlockHistory,
   listDocuments,
+  removeAnnotation,
+  removeLogicalAnnotation,
+  type AnnotationSegmentRef,
   type InfraPadFetch,
   type InfraPadServices,
 } from "./api.js";
@@ -16,6 +20,12 @@ export function createInfrapadClient(services: InfraPadServices, hostFetch?: Inf
     getDocument: (docId: string) => getDocument(infrapadApiBaseUrl, docId, hostFetch),
     listBlockHistory: (docId: string, blockNumber: number) =>
       listBlockHistory(infrapadApiBaseUrl, docId, blockNumber, hostFetch),
+    applyAnnotationPatch: (docId: string, patch: { removals: AnnotationSegmentRef[]; additions: AnnotationSegmentRef[] }) =>
+      applyAnnotationPatch(infrapadApiBaseUrl, docId, patch, hostFetch),
+    removeAnnotation: (docId: string, segment: AnnotationSegmentRef) =>
+      removeAnnotation(infrapadApiBaseUrl, docId, segment, hostFetch),
+    removeLogicalAnnotation: (docId: string, annotationId: string) =>
+      removeLogicalAnnotation(infrapadApiBaseUrl, docId, annotationId, hostFetch),
   };
 }
 

@@ -576,3 +576,42 @@ div.infrapad-annotation-revealed {
 .infrapad-annotations-warning {
     margin-bottom: var(--pf-t--global--spacer--sm);
 }
+
+/* Annotation authoring */
+.infrapad-selection-toolbar {
+    position: fixed;
+    z-index: var(--pf-t--global--z-index--md, 300);
+    display: flex;
+    align-items: center;
+    gap: var(--pf-t--global--spacer--xs);
+    padding: var(--pf-t--global--spacer--xs);
+    border: 1px solid var(--pf-t--global--border--color--default);
+    border-radius: var(--pf-t--global--border--radius--small);
+    background-color: var(--pf-t--global--background--color--floating--default);
+    box-shadow: var(--pf-t--global--box-shadow--md);
+    user-select: none;
+}
+
+.infrapad-selection-toolbar-note {
+    font-size: var(--pf-t--global--font--size--sm);
+    color: var(--pf-t--global--text--color--subtle);
+}
+
+.infrapad-annotations-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: baseline;
+    gap: var(--pf-t--global--spacer--sm) var(--pf-t--global--spacer--md);
+}
+
+.infrapad-annotations-list .infrapad-annotations-segments {
+    margin-top: var(--pf-t--global--spacer--sm);
+    padding-inline-start: var(--pf-t--global--spacer--md);
+}
+
+.infrapad-annotations-scope,
+.infrapad-annotations-empty {
+    font-size: var(--pf-t--global--font--size--sm);
+    color: var(--pf-t--global--text--color--subtle);
+}

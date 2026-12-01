@@ -29,15 +29,20 @@ import { renderPlannedSurface } from "./annotationRendering.js";
 import type { InfrapadBlock, InfrapadCard } from "./api.js";
 import { enforceHostMetadata, MarkupProvenance } from "./markupProvenance.js";
 
+/** Plans a block's presentation with its annotations (see annotationPlan.ts). */
+export function useBlockRenderPlan(block: Pick<InfrapadBlock, "presentation" | "record">): BlockRenderPlan {
+  return useMemo(() => planBlockAnnotations(block), [block.record, block.presentation]);
+}
+
 /**
  * Renders a block through the host presentation path: nonempty
- * server-provided cards with their source annotations, otherwise the
- * server-rendered Markdown body. Annotations that cannot be rendered safely
+ * server-provided cards with their source annotations (planned by
+ * useBlockRenderPlan; selection capture resolves the DOM against the same
+ * plan), otherwise the server-rendered Markdown body. Annotations that cannot be rendered safely
  * fall back to the Markdown body with a warning. Whole-block effects are
  * applied by the block frame, not here.
  */
-export function BlockPresentation({ block }: { block: Pick<InfrapadBlock, "presentation" | "markdown" | "record"> }) {
-  const plan = useMemo(() => planBlockAnnotations(block), [block.record, block.presentation]);
+export function BlockPresentation({ block, plan }: { block: Pick<InfrapadBlock, "markdown">; plan: BlockRenderPlan }) {
   const { revealed, containerProps } = useLocalReveal();
   // Rendered from `plan`: its provenance table describes the mapped text
   // spans (data-infrapad-leaf-id) of this HTML.
@@ -136,7 +141,7 @@ function PresentationCard({ rendered }: { rendered: RenderedCard }) {
   return (
     <section className="infrapad-presentation-card">
       {card.title && (
-        <Title headingLevel="h4" size="md" className="infrapad-presentation-card-title">
+        <Title headingLevel="h4" size="md" className="infrapad-presentation-card-title" data-infrapad-ui-only="">
           {card.title}
         </Title>
       )}
@@ -145,7 +150,7 @@ function PresentationCard({ rendered }: { rendered: RenderedCard }) {
         <DescriptionList isHorizontal isCompact className="infrapad-presentation-fields">
           {rendered.fields.map((field, i) => (
             <DescriptionListGroup key={i}>
-              <DescriptionListTerm>{card.fields?.[i]?.label}</DescriptionListTerm>
+              <DescriptionListTerm data-infrapad-ui-only="">{card.fields?.[i]?.label}</DescriptionListTerm>
               <DescriptionListDescription>
                 <SanitizedHtml html={field} inline />
               </DescriptionListDescription>
@@ -154,7 +159,7 @@ function PresentationCard({ rendered }: { rendered: RenderedCard }) {
         </DescriptionList>
       )}
       {links.length > 0 && (
-        <List isPlain className="infrapad-presentation-links">
+        <List isPlain className="infrapad-presentation-links" data-infrapad-ui-only="">
           {links.map((link, i) => (
             <ListItem key={i}>
               <SafeLink label={link.label} url={link.url} />
