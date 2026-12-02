@@ -63,7 +63,7 @@ func (*ConversationType) Present(record content.Record) (content.Presentation, e
 	if err != nil {
 		return content.Presentation{}, err
 	}
-	markdown, err := renderConversationMarkdown(collection, true)
+	markdown, err := renderConversationMarkdown(record, collection, true)
 	if err != nil {
 		return content.Presentation{}, err
 	}
@@ -75,13 +75,14 @@ func (*ConversationType) Present(record content.Record) (content.Presentation, e
 
 // renderConversation preserves each message's attribution in Markdown exports.
 func renderConversation(collection content.GroupableCollection[Message]) (string, error) {
-	return renderConversationMarkdown(collection, false)
+	return renderConversationMarkdown(nil, collection, false)
 }
 
 // renderConversationMarkdown groups consecutive authors and shows only
 // attachment links for display. Exports retain the complete attachment
-// details.
-func renderConversationMarkdown(collection content.GroupableCollection[Message], forPresentation bool) (string, error) {
+// details. Presentations map the canonical bodies with their complete-source
+// fingerprints; record is then the exact record being presented.
+func renderConversationMarkdown(record content.Record, collection content.GroupableCollection[Message], forPresentation bool) (string, error) {
 	var out strings.Builder
 	for i, item := range collection.Items {
 		message := item.ContentValue
@@ -99,7 +100,11 @@ func renderConversationMarkdown(collection content.GroupableCollection[Message],
 		}
 		body := messageMarkdown(message.Body, message.Attachments)
 		if forPresentation {
-			body = presentMessage(item.Key(), message)
+			var err error
+			body, err = presentMessage(record, item.Key(), message)
+			if err != nil {
+				return "", err
+			}
 		}
 		for _, line := range strings.Split(body, "\n") {
 			if line != "" {
@@ -118,11 +123,17 @@ func renderConversationMarkdown(collection content.GroupableCollection[Message],
 }
 
 // presentMessage composes the canonical body with a compact list of
-// attachment links, omitting attachment details.
-func presentMessage(key string, message Message) string {
+// attachment links, omitting attachment details. The body carries its
+// complete-source fingerprint; attachment links stay atomic mappings without
+// one (they display only the link, not the complete unit).
+func presentMessage(record content.Record, key string, message Message) (string, error) {
 	var parts []string
 	if message.Body != "" {
-		parts = append(parts, content.Source(content.MemberContentPath(key, content.FieldSegment("body"))).Inline(message.Body))
+		body, err := content.TextSource(record, content.MemberContentPath(key, content.FieldSegment("body"))).Inline(message.Body)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, body)
 	}
 	if len(message.Attachments) > 0 {
 		links := make([]string, len(message.Attachments))
@@ -132,7 +143,7 @@ func presentMessage(key string, message Message) string {
 		}
 		parts = append(parts, strings.Join(links, "\n"))
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, "\n\n"), nil
 }
 
 // Prefer Slack identity over display names so users with the same name are

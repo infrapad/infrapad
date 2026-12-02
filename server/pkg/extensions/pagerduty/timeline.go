@@ -46,12 +46,14 @@ func LogEntryKey(id string) string { return "pagerduty-log-entry:" + id }
 // entry type, source link, and the multiline body on separate indented
 // lines (following Slack/Conversation).
 func renderTimeline(collection content.GroupableCollection[TimelineEntry]) (string, error) {
-	return timelineMarkdown(collection, false), nil
+	return timelineMarkdown(nil, collection, false)
 }
 
 // timelineMarkdown keeps export and presentation layout together. Presentation
-// adds source metadata without changing the underlying Markdown.
-func timelineMarkdown(collection content.GroupableCollection[TimelineEntry], forPresentation bool) string {
+// adds source metadata without changing the underlying Markdown: canonical
+// texts carry their complete-source fingerprints, so record is then the exact
+// record being presented.
+func timelineMarkdown(record content.Record, collection content.GroupableCollection[TimelineEntry], forPresentation bool) (string, error) {
 	var out strings.Builder
 	for _, item := range collection.Items {
 		var member strings.Builder
@@ -60,7 +62,11 @@ func timelineMarkdown(collection content.GroupableCollection[TimelineEntry], for
 			entry.Author, item.Timestamp().UTC().Format(timestampFormat), entryLabel(entry), entry.URL)
 		text := entry.Text
 		if forPresentation {
-			text = content.Source(content.MemberContentPath(item.Key(), content.FieldSegment("text"))).Inline(text)
+			var err error
+			text, err = content.TextSource(record, content.MemberContentPath(item.Key(), content.FieldSegment("text"))).Inline(text)
+			if err != nil {
+				return "", err
+			}
 		}
 		for _, line := range strings.Split(text, "\n") {
 			if line != "" {
@@ -75,7 +81,7 @@ func timelineMarkdown(collection content.GroupableCollection[TimelineEntry], for
 			out.WriteString(member.String())
 		}
 	}
-	return out.String()
+	return out.String(), nil
 }
 
 // entryLabel is the displayed type of a timeline entry: "note", or the
@@ -97,7 +103,10 @@ func (*TimelineType) Present(record content.Record) (content.Presentation, error
 	if err != nil {
 		return content.Presentation{}, err
 	}
-	markdown := timelineMarkdown(collection, true)
+	markdown, err := timelineMarkdown(record, collection, true)
+	if err != nil {
+		return content.Presentation{}, err
+	}
 	card := content.Card{
 		Title:    "PagerDuty timeline",
 		Markdown: markdown,

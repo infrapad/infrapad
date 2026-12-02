@@ -11,7 +11,6 @@
 // is reported as skipped.
 
 import type { AnnotationSurface, BlockRenderPlan, MarkdownInterval, SurfacePlan, TextProvenance } from "./annotationPlan.js";
-import { sha256Hex } from "./sha256.js";
 import { indexToUtf8Offset } from "./sourceMarkup.js";
 import type { SourceSpan } from "./sourceMarkup.js";
 
@@ -206,9 +205,9 @@ export function projectBlockSelection(plan: BlockRenderPlan, capture: BlockRange
  * Promotes a block's source fragments to targets: atomic units touched by
  * the selection and sources/members whose rendered evidence is completely
  * selected become whole targets; other text becomes canonical UTF-8 ranges
- * with complete-source fingerprints. Within a source, gaps consisting only
- * of Markdown syntax are bridged; gaps containing evidence (unselected,
- * collapsed, or opaque) are not.
+ * with the server-provided complete-source fingerprint. Within a source,
+ * gaps consisting only of Markdown syntax are bridged; gaps containing
+ * evidence (unselected, collapsed, or opaque) are not.
  */
 export function promoteBlockSelection(
   blockNumber: number,
@@ -252,10 +251,18 @@ export function promoteBlockSelection(
         targets.set(span.path, { blockNumber, path: span.path });
         break;
       }
+      // The span's server-provided complete-source fingerprint, copied
+      // unchanged from the same source occurrence as the range coordinates
+      // and treated as opaque; the UI never hashes. Canonical-text markers
+      // carry it by contract; a missing value is a server contract defect,
+      // not an older-server mode, so it passes through (the wire format's
+      // spelling of an absent value) for the backend's authoritative
+      // fingerprint validation to reject, rather than being skipped,
+      // substituted, or recomputed here.
       const range = {
         start: indexToUtf8Offset(span.text, start),
         end: indexToUtf8Offset(span.text, end),
-        fingerprint: "sha256:" + sha256Hex(span.text),
+        fingerprint: span.fingerprint ?? "",
       };
       targets.set(`${span.path}#${range.start}`, { blockNumber, path: span.path, range });
     }

@@ -99,8 +99,12 @@ func (*MessageType) Present(record content.Record) (content.Presentation, error)
 		return content.Presentation{}, err
 	}
 	message := item.ContentValue
+	text, err := content.TextSource(record, content.ContentPath(content.FieldSegment("text"))).Inline(message.Text)
+	if err != nil {
+		return content.Presentation{}, err
+	}
 	card := content.Card{Title: message.Agent,
-		Markdown: content.Source(content.ContentPath(content.FieldSegment("text"))).Inline(message.Text)}
+		Markdown: text}
 	if message.URL != "" {
 		card.Links = []content.Link{{Label: "Open source", URL: message.URL}}
 	}

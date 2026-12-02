@@ -26,8 +26,9 @@ func TestBlockToProtoKeepsPresentationSources(t *testing.T) {
 	}
 	card := out.GetPresentation().AsMap()["cards"].([]any)[0].(map[string]any)
 	field := card["fields"].([]any)[0].(map[string]any)
-	wantMarkdown := `<infrapad-source path="/content/text">` + text + `</infrapad-source>`
-	wantID := `<infrapad-source path="/content/id">I1</infrapad-source>`
+	// Canonical-text mappings carry their complete-source fingerprints.
+	wantMarkdown := `<infrapad-source path="/content/text" fingerprint="` + content.SourceFingerprint(text) + `">` + text + `</infrapad-source>`
+	wantID := `<infrapad-source path="/content/id" fingerprint="` + content.SourceFingerprint("I1") + `">I1</infrapad-source>`
 	if card["markdown"] != wantMarkdown || field["value"] != wantID || out.GetMarkdown() != text {
 		t.Fatalf("unexpected source mappings in output: %v", out)
 	}

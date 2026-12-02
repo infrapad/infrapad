@@ -59,11 +59,20 @@ func (c *conversationType) Present(record Record) (Presentation, error) {
 	var markdown strings.Builder
 	for _, item := range view.Items {
 		key := item.Key()
-		body := Source(MemberContentPath(key, FieldSegment("body")))
-		body.Atomic = c.opts.atomicBody
 		member := item.ContentValue.Body
 		if member != "" { // empty bodies are unmapped: content-driven eligibility
-			member = wrap(body, member)
+			switch {
+			case c.opts.plain:
+			case c.opts.atomicBody:
+				member = wrap(AtomicSource(MemberContentPath(key, FieldSegment("body"))), member)
+			default:
+				// Bodies are canonical strings: mapped with their fingerprints.
+				marked, err := TextSource(record, MemberContentPath(key, FieldSegment("body"))).Inline(member)
+				if err != nil {
+					return Presentation{}, err
+				}
+				member = marked
+			}
 		}
 		for _, attachment := range item.ContentValue.Attachments {
 			path := MemberContentPath(key, FieldSegment("attachments"), KeySegment(attachment.Key))
@@ -527,14 +536,17 @@ func TestSourceMarkup(t *testing.T) {
 		}
 	}
 	body := "```\nunterminated </b>\n"
-	markup := Source(MemberPath("m1")).Inline("**Alice**\n\n"+Source(MemberContentPath("m1", FieldSegment("body"))).Inline(body)) +
+	fingerprint := ` fingerprint="sha256:` + strings.Repeat("a", 64) + `"`
+	markup := Source(MemberPath("m1")).Inline("**Alice**\n\n"+
+		`<infrapad-source path="/items/@m1/content/body"`+fingerprint+`>`+body+`</infrapad-source>`) +
 		"\n\n- " + AtomicSource(MemberContentPath("m1", FieldSegment("attachments"), KeySegment("url:a"))).Inline("[x](https://x)")
 	spans, plain, err := ParseSourceMarkup(markup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(spans) != 2 || spans[0].Path != "/items/@m1" || len(spans[0].Children) != 1 ||
-		spans[0].Children[0].Text != body || !spans[1].Atomic || spans[1].Text != "[x](https://x)" {
+	if len(spans) != 2 || spans[0].Path != "/items/@m1" || spans[0].Fingerprint != "" || len(spans[0].Children) != 1 ||
+		spans[0].Children[0].Text != body || spans[0].Children[0].Fingerprint != "sha256:"+strings.Repeat("a", 64) ||
+		!spans[1].Atomic || spans[1].Fingerprint != "" || spans[1].Text != "[x](https://x)" {
 		t.Fatalf("unexpected spans %+v", spans)
 	}
 	if strings.Contains(plain, SourceElement) {
@@ -542,6 +554,56 @@ func TestSourceMarkup(t *testing.T) {
 	}
 	if _, _, err := ParseSourceMarkup("<infrapad-source path=\"/content\">open"); err == nil {
 		t.Fatal("unterminated marker accepted")
+	}
+}
+
+// TestTextSource covers the canonical-text marker helper: Inline emits the
+// SourceFingerprint of the complete canonical string (including Unicode and
+// multiline text) and rejects missing, ambiguous, non-string, or differing
+// sources instead of trimming or normalizing either string.
+func TestTextSource(t *testing.T) {
+	ct := &conversationType{}
+	multiline := "line one\nline two Žluťoučký kůň 😀"
+	record, err := ct.NewCollection([]KeyedRecord{
+		NewKeyedItem(ct, "m1", ts, msg{Body: multiline, Attachments: []msgAttachment{
+			{Key: "url:a", Details: "first preview"}, {Key: "url:a", Details: "second preview"},
+		}}, nil),
+		NewKeyedItem(ct, "m2", ts, msg{Body: "plain"}, nil),
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := MemberContentPath("m1", FieldSegment("body"))
+	markup, err := TextSource(record, body).Inline(multiline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<infrapad-source path="/items/@m1/content/body" fingerprint="` + SourceFingerprint(multiline) + `">` + multiline + `</infrapad-source>`
+	if markup != want {
+		t.Fatalf("got %q, want %q", markup, want)
+	}
+	spans, plain, err := ParseSourceMarkup(markup)
+	if err != nil || len(spans) != 1 {
+		t.Fatalf("parse fingerprinted markup: %v (%d spans)", err, len(spans))
+	}
+	if spans[0].Fingerprint != SourceFingerprint(multiline) || spans[0].Text != multiline || plain != multiline {
+		t.Fatalf("unexpected span %+v, plain %q", spans[0], plain)
+	}
+	for name, testCase := range map[string]struct {
+		path SourcePath
+		text string
+	}{
+		"differing text":      {body, multiline + " tail"},
+		"missing source":      {MemberContentPath("m1", FieldSegment("note")), "note"},
+		"ambiguous source":    {body.Append(FieldSegment("attachments"), KeySegment("url:a"), FieldSegment("details")), "first preview"},
+		"non-string source":   {body.Append(FieldSegment("attachments")), "not an array"},
+		"text of wrong shape": {MemberContentPath("m1"), "not an object"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if markup, err := TextSource(record, testCase.path).Inline(testCase.text); err == nil {
+				t.Fatalf("TextSource accepted %q: %q", testCase.path, markup)
+			}
+		})
 	}
 }
 

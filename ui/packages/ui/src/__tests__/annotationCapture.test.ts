@@ -11,17 +11,19 @@ import {
   type LeafSelection,
 } from "../annotationSelection.js";
 import type { InfrapadAnnotation, InfrapadBlockRecord } from "../api.js";
-import { sha256Hex } from "../sha256.js";
 import { flattenSourceSpans } from "../sourceMarkup.js";
 
-const src = (path: string, text: string, atomic = false) =>
-  `<infrapad-source path="${path}"${atomic ? " atomic-annotation" : ""}>${text}</infrapad-source>`;
+/** Complete-source fingerprint as the server emits it; the UI copies it unchanged. */
+const fingerprintOf = (text: string) => "sha256:" + createHash("sha256").update(text).digest("hex");
+
+const src = (path: string, text: string, atomic = false, fingerprint?: string) =>
+  `<infrapad-source path="${path}"${atomic ? " atomic-annotation" : ""}${fingerprint ? ` fingerprint="${fingerprint}"` : ""}>${text}</infrapad-source>`;
 
 // Slack-like grouped presentation: author/timestamp decorations inside the
 // member mapping, mapped bodies, and atomic attachment links.
 function member(key: string, author: string, body: string, attachments: string[] = []) {
   let out = `- **${author}** · 03:05  \n`;
-  const parts = [src(`/items/@${key}/content/body`, body)];
+  const parts = [src(`/items/@${key}/content/body`, body, false, fingerprintOf(body))];
   if (attachments.length) {
     parts.push(attachments.map((link) => "- " + src(`/items/@${key}/content/attachments/@url:a`, link, true)).join("\n"));
   }
@@ -93,10 +95,17 @@ describe("selection projection and promotion", () => {
       targets: [{
         blockNumber: 7,
         path: "/items/@m1/content/body",
-        range: { ...bytes(bodies.m1, "it **down**? čau"), fingerprint: "sha256:" + sha256Hex(bodies.m1) },
+        range: { ...bytes(bodies.m1, "it **down**? čau"), fingerprint: fingerprintOf(bodies.m1) },
       }],
       skipped: false,
     });
+  });
+
+  it("copies the plan's supplied fingerprint into partial ranges unchanged", () => {
+    const [start] = at("/items/@m2/content/body", "Check");
+    const { targets } = resolve(start, start + "Check".length);
+    expect(targets).toHaveLength(1);
+    expect(targets[0].range).toMatchObject({ ...bytes(bodies.m2, "Check"), fingerprint: fingerprintOf(bodies.m2) });
   });
 
   it("maps indivisible escapes to their whole spelling and keeps surrogate pairs intact", () => {
@@ -213,8 +222,12 @@ describe("action preparation", () => {
   });
 });
 
-it("computes SHA-256 like the backend fingerprint", () => {
-  for (const text of ["", "abc", "čau 😀", "x".repeat(1000)]) {
-    expect(sha256Hex(text)).toBe(createHash("sha256").update(text).digest("hex"));
-  }
+it("keeps selection fingerprints bound to their originating plan", () => {
+  // Fingerprints and coordinates come from the same plan; a selection is
+  // never re-resolved against a newer one (see AnnotationAuthoring).
+  const [start] = at("/items/@m1/content/body", "Is");
+  const capture = select(plan, start, start + 2);
+  const { targets } = promoteBlockSelection(7, plan, capture, projectBlockSelection(plan, capture));
+  expect(planBlockAnnotations(conversation())).not.toBe(plan);
+  expect(targets[0].range!.fingerprint).toBe(fingerprintOf(bodies.m1));
 });

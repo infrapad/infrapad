@@ -81,9 +81,15 @@ func (t *IncidentType) Present(record content.Record) (content.Presentation, err
 		return content.Presentation{}, err
 	}
 	if incident.Enriched() {
-		markdown = content.Source(content.ContentPath(content.FieldSegment("text"))).Inline(incident.Text)
+		markdown, err = content.TextSource(record, content.ContentPath(content.FieldSegment("text"))).Inline(incident.Text)
+		if err != nil {
+			return content.Presentation{}, err
+		}
 	}
-	id := content.Source(content.ContentPath(content.FieldSegment("id"))).Inline(incident.ID)
+	id, err := content.TextSource(record, content.ContentPath(content.FieldSegment("id"))).Inline(incident.ID)
+	if err != nil {
+		return content.Presentation{}, err
+	}
 	return content.Presentation{Cards: []content.Card{{
 		Title:    "PagerDuty incident",
 		Markdown: markdown,

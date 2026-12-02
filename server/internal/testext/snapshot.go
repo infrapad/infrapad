@@ -107,8 +107,14 @@ func (*SnapshotType) Present(record content.Record) (content.Presentation, error
 	if err != nil {
 		return content.Presentation{}, err
 	}
-	name := content.Source(content.ContentPath(content.FieldSegment("name"))).Inline(item.ContentValue.Name)
-	data := content.Source(content.ContentPath(content.FieldSegment("data"))).Inline(item.ContentValue.Data)
+	name, err := content.TextSource(record, content.ContentPath(content.FieldSegment("name"))).Inline(item.ContentValue.Name)
+	if err != nil {
+		return content.Presentation{}, err
+	}
+	data, err := content.TextSource(record, content.ContentPath(content.FieldSegment("data"))).Inline(item.ContentValue.Data)
+	if err != nil {
+		return content.Presentation{}, err
+	}
 	return content.Presentation{Cards: []content.Card{{Markdown: name + "\n\n" + data}}}, nil
 }
 

@@ -1,7 +1,10 @@
 // Host source mappings in presentation text. Presenters wrap mapped record
-// content in <infrapad-source path="…" [atomic-annotation]> elements
-// (server/pkg/content/annotation_markup.go). This module mirrors the backend
-// content.ParseSourceMarkup contract and additionally records where every
+// content in <infrapad-source path="…" [atomic-annotation]
+// [fingerprint="sha256:…"]> elements (server/pkg/content/annotation_markup.go);
+// canonical-text mappings carry the server-provided fingerprint of the
+// complete source string, which clients copy unchanged (never recompute).
+// This module mirrors the backend content.ParseSourceMarkup contract and
+// additionally records where every
 // span lies in the marker-free text, so rendering (and later browser
 // selection capture) can convert between displayed positions and canonical
 // source coordinates (UTF-8 byte offsets into the source string).
@@ -9,7 +12,7 @@
 const SOURCE_ELEMENT = "infrapad-source";
 const SOURCE_OPEN_PREFIX = `<${SOURCE_ELEMENT} `;
 const SOURCE_CLOSE = `</${SOURCE_ELEMENT}>`;
-const SOURCE_OPEN_RE = new RegExp(`^<${SOURCE_ELEMENT} path="([^"]*)"( atomic-annotation)?>`);
+const SOURCE_OPEN_RE = new RegExp(`^<${SOURCE_ELEMENT} path="([^"]*)"( atomic-annotation)?( fingerprint="([^"]*)")?>`);
 
 /** One extracted source mapping element. */
 export interface SourceSpan {
@@ -17,6 +20,13 @@ export interface SourceSpan {
   path: string;
   /** The whole unit must be annotated (no ranges or descendant targets). */
   atomic: boolean;
+  /**
+   * Server-provided fingerprint of the complete canonical text, as emitted
+   * by the backend's canonical-text markers; absent on structural and
+   * atomic mappings. Treated as opaque and copied unchanged into authored
+   * ranges; the backend independently recomputes and validates it.
+   */
+  fingerprint?: string;
   /**
    * Canonical source text: the span's marker-free text without enclosing
    * list indentation. Leaf non-atomic spans equal the exact source string;
@@ -123,6 +133,7 @@ function parseSpans(markup: string, pos: number, nested: boolean): ParsedSpans {
     spans.push({
       path: unescapeAttribute(match[1]),
       atomic: match[2] !== undefined,
+      ...(match[4] !== undefined ? { fingerprint: unescapeAttribute(match[4]) } : {}),
       text: canonical,
       start,
       end: start + text.length,
