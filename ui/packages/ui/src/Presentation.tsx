@@ -60,15 +60,17 @@ export function BlockPresentation({ block, plan }: { block: Pick<InfrapadBlock, 
   );
 }
 
+/** Sanitized HTML of one planned surface (card Markdown or field value). */
+export function renderSurfaceHtml(plan: BlockRenderPlan, surface: SurfacePlan, revealed: ReadonlySet<string>): string {
+  const provenance = new MarkupProvenance();
+  return sanitizeHtml(renderPlannedSurface(plan, surface, revealed, provenance), provenance);
+}
+
 function renderCard(plan: BlockRenderPlan, cardPlan: CardPlan, revealed: ReadonlySet<string>): RenderedCard {
-  const render = (surfacePlan: SurfacePlan) => {
-    const provenance = new MarkupProvenance();
-    return sanitizeHtml(renderPlannedSurface(plan, surfacePlan, revealed, provenance), provenance);
-  };
   return {
     card: cardPlan.card,
-    markdown: cardPlan.card.markdown ? render(cardPlan.markdown) : "",
-    fields: cardPlan.fields.map(render),
+    markdown: cardPlan.card.markdown ? renderSurfaceHtml(plan, cardPlan.markdown, revealed) : "",
+    fields: cardPlan.fields.map((field) => renderSurfaceHtml(plan, field, revealed)),
   };
 }
 

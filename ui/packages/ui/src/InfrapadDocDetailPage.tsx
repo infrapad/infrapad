@@ -38,8 +38,13 @@ import {
   useBlockSelectionContext,
 } from "./AnnotationAuthoring.js";
 import { recordAnnotations } from "./annotationPlan.js";
-import { AnnotationsWarning, BlockPresentation, useBlockRenderPlan } from "./Presentation.js";
-import type { LabelMatcher, QueryResults } from "./alertsData.js";
+import type { BlockRenderPlan } from "./annotationPlan.js";
+import {
+  AnnotationsWarning,
+  BlockPresentation,
+  useBlockRenderPlan,
+} from "./Presentation.js";
+import type { AlertsMatcherContent } from "./alertsData.js";
 import LokiLogs from "./LokiLogs.js";
 import type { LokiLogsContent } from "./lokiLogsData.js";
 import TimeSeriesChart from "./TimeSeriesChart.js";
@@ -99,13 +104,10 @@ function formatQueryBound(iso: string): string {
 function AlertsMatcherBlockContent({
   content,
 }: {
-  content: Record<string, unknown>;
+  content: AlertsMatcherContent;
 }) {
-  const matchers = content.labels_matchers as LabelMatcher[] | undefined;
-  const queryResults = (content.query_results ?? undefined) as
-    QueryResults | undefined;
-  const since = content.since as string | undefined;
-  const until = content.until as string | undefined;
+  const { labels_matchers: matchers, since, until } = content;
+  const queryResults = content.query_results ?? undefined;
   // "0001-01-01T00:00:00Z" is the Go zero time — treat as "ongoing"
   const isOngoing = !until || until.startsWith("0001-01-01");
 
@@ -186,17 +188,53 @@ function AlertsMatcherBlockContent({
   );
 }
 
-function renderSpecializedBlockContent(block: InfrapadBlock) {
+/** A specialized (non-presentation) rendering of a block. */
+interface SpecializedBlock {
+  content: ReactNode;
+  /**
+   * Plan the content renders its annotatable text from; registered for
+   * selection capture. Absent when the content has no annotatable text.
+   */
+  capturePlan?: BlockRenderPlan;
+}
+
+/**
+ * Renders a block with its own specialized viewer instead of the host
+ * presentation, returning undefined when there is none (or when unsafe
+ * annotations require the standard Markdown fallback). It is the only
+ * place deciding which block types get a specialized viewer and how they
+ * participate in annotation capture.
+ */
+function renderSpecializedBlock(
+  block: InfrapadBlock,
+  plan: BlockRenderPlan,
+): SpecializedBlock | undefined {
   if (block.type === "Prometheus/AlertsMatcher") {
-    return <AlertsMatcherBlockContent content={blockContent(block)} />;
+    const content = blockContent(block) as unknown as AlertsMatcherContent;
+    return {
+      // No presenter: live source annotations cannot exist; warn about
+      // legacy ones instead of silently dropping them.
+      content: (
+        <>
+          {recordAnnotations(block.record).sources.length > 0 && (
+            <AnnotationsWarning />
+          )}
+          <AlertsMatcherBlockContent content={content} />
+        </>
+      ),
+    };
   }
-  if (block.type === "Prometheus/TimeSeriesChart") {
-    const content = blockContent(block) as unknown as TimeSeriesChartContent;
-    return <TimeSeriesChart content={content} />;
-  }
-  if (block.type === "Loki/Logs") {
+  if (block.type === "Prometheus/TimeSeriesChart" || block.type === "Loki/Logs") {
+    // The description renders through the presentation plan, from the same
+    // plan capture resolves selections against. Unsafe annotation rendering
+    // replaces the specialized viewer with the standard Markdown fallback.
+    if (plan.failed) return undefined;
+    if (block.type === "Prometheus/TimeSeriesChart") {
+      const content = blockContent(block) as unknown as TimeSeriesChartContent;
+      return { content: <TimeSeriesChart content={content} plan={plan} />, capturePlan: plan };
+    }
     const content = blockContent(block) as unknown as LokiLogsContent;
-    return <LokiLogs content={content} />;
+    return { content: <LokiLogs content={content} plan={plan} />, capturePlan: plan };
   }
   return undefined;
 }
@@ -233,21 +271,28 @@ function HiddenBlockBody({ children }: { children: ReactNode }) {
   );
 }
 
-const BlockCard = memo(function BlockCard({ block, docId }: { block: InfrapadBlock; docId: string }) {
+const BlockCard = memo(function BlockCard({
+  block,
+  docId,
+}: {
+  block: InfrapadBlock;
+  docId: string;
+}) {
   const [showRevisions, setShowRevisions] = useState(false);
   const [showAnnotations, setShowAnnotations] = useState(false);
   const timestamp = blockTimestamp(block);
   const blockAnnotationEffect = recordAnnotations(block.record).block?.action;
   const presentationPlan = useBlockRenderPlan(block);
-  const specialized = renderSpecializedBlockContent(block);
+  const specialized = renderSpecializedBlock(block, presentationPlan);
   const body = useRef<HTMLDivElement>(null);
-  // Register provenance only for the presentation actually rendered below.
-  useBlockSelectionContext(block.blockNumber, body, specialized ? undefined : presentationPlan);
+  // Register provenance for the presentation actually rendered below.
+  useBlockSelectionContext(
+    block.blockNumber,
+    body,
+    specialized ? specialized.capturePlan : presentationPlan,
+  );
   const content = specialized ? (
-    <>
-      {recordAnnotations(block.record).sources.length > 0 && <AnnotationsWarning />}
-      {specialized}
-    </>
+    specialized.content
   ) : (
     <BlockPresentation block={block} plan={presentationPlan} />
   );
@@ -375,7 +420,12 @@ export default function InfrapadDocDetailPage() {
     }
   }, [docId, client]);
 
-  const { authoring, feedbackAlerts } = useAnnotationAuthoring(docId ?? "", document, setDocument, refreshDocument);
+  const { authoring, feedbackAlerts } = useAnnotationAuthoring(
+    docId ?? "",
+    document,
+    setDocument,
+    refreshDocument,
+  );
 
   if (loading) {
     return (

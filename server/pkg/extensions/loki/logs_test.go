@@ -300,6 +300,48 @@ func TestLogsMarkdownAndRevisions(t *testing.T) {
 	}
 }
 
+// TestLogsPresent checks the description presentation: one Markdown card
+// mapped to /content/text, and no cards without a description.
+func TestLogsPresent(t *testing.T) {
+	registry, err := content.NewRegistry(loki.ContentTypes())
+	testutil.NoErr(t, err)
+
+	description := "**What**: etcd WAL fsync warnings\n\n- one entry repeats"
+	text, err := json.Marshal(description)
+	testutil.NoErr(t, err)
+	record := ingest(t, registry, `{`+logsQuery+`, "title": "etcd", "text": `+string(text)+`,
+		"query_results": {"streams": []}}`)
+	reloaded := testutil.RoundTripRecord(t, registry, record)
+	presentation, err := reloaded.ContentType().(content.Presenter).Present(reloaded)
+	testutil.NoErr(t, err)
+	if len(presentation.Cards) != 1 {
+		t.Fatalf("expected one description card, got %#v", presentation.Cards)
+	}
+	card := presentation.Cards[0]
+	spans := testutil.SourceSpans(t, reloaded, card.Markdown)
+	if len(spans) != 1 || spans[0].Path != "/content/text" || spans[0].Atomic || spans[0].Text != description {
+		t.Fatalf("unexpected source spans: %#v", spans)
+	}
+	plain, err := presentation.WithoutSources()
+	testutil.NoErr(t, err)
+	if plain.Cards[0].Markdown != description || plain.Cards[0].Title != "" || len(plain.Cards[0].Fields) != 0 {
+		t.Fatalf("unexpected card: %#v", plain.Cards[0])
+	}
+
+	// A missing or blank description has no cards: nothing to annotate.
+	for name, inner := range map[string]string{
+		"missing": `{` + logsQuery + `}`,
+		"blank":   `{` + logsQuery + `, "text": "  \n"}`,
+	} {
+		blank := ingest(t, registry, inner)
+		presentation, err = blank.ContentType().(content.Presenter).Present(blank)
+		testutil.NoErr(t, err)
+		if len(presentation.Cards) != 0 {
+			t.Fatalf("%s: expected no cards, got %#v", name, presentation.Cards)
+		}
+	}
+}
+
 // validate mirrors host JSON ingestion: schema-checked decoding, then
 // record validation including the type's semantic checks.
 func validate(registry *content.Registry, inner string) (content.Record, error) {

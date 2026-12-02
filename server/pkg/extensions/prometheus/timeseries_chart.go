@@ -108,6 +108,27 @@ func (*TimeSeriesChartType) UpdateMarkdown(existing content.Record, body string)
 	return content.WithContent(existing, chart)
 }
 
+// Present implements content.Presenter: one Markdown card of the optional
+// description (Text), mapped to /content/text with its server-generated
+// fingerprint so the UI can annotate the description while keeping the
+// specialized chart viewer. The query, results, title, and unit stay in
+// the viewer. A blank description has no cards. Errors propagate through
+// the Presenter contract.
+func (*TimeSeriesChartType) Present(record content.Record) (content.Presentation, error) {
+	item, err := content.ItemView[TimeSeriesChart](record)
+	if err != nil {
+		return content.Presentation{}, err
+	}
+	if strings.TrimSpace(item.ContentValue.Text) == "" {
+		return content.Presentation{}, nil
+	}
+	markdown, err := content.TextSource(record, content.ContentPath(content.FieldSegment("text"))).Inline(item.ContentValue.Text)
+	if err != nil {
+		return content.Presentation{}, err
+	}
+	return content.Presentation{Cards: []content.Card{{Markdown: markdown}}}, nil
+}
+
 // ValidateContent implements content.ContentValidator (see Validate).
 func (*TimeSeriesChartType) ValidateContent(value content.Content) []content.FieldError {
 	chart, err := content.ContentValue[TimeSeriesChart](value)

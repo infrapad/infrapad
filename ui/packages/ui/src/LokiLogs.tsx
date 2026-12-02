@@ -11,6 +11,7 @@ import {
 import { AngleDownIcon, AngleRightIcon } from "@patternfly/react-icons";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import type { BlockRenderPlan } from "./annotationPlan.js";
 import type { LogRow, LokiLogsContent, LokiLogsQuery } from "./lokiLogsData.js";
 import { chronologicalRows, formatLogFields, formatNsMillis, sortedPairs } from "./lokiLogsData.js";
 import { QueryExpression, SnapshotDescription } from "./snapshotBlockParts.js";
@@ -18,9 +19,10 @@ import { formatUtcTimestamp } from "./timeSeriesChartData.js";
 
 /**
  * Render a stored Loki/Logs snapshot as a compact oldest-first list. Never
- * queries Loki: the query and entries come from the stored content.
+ * queries Loki: the query and entries come from the stored content. The
+ * description renders through `plan` (annotation machinery, capture).
  */
-export default function LokiLogs({ content }: { content: LokiLogsContent }) {
+export default function LokiLogs({ content, plan }: { content: LokiLogsContent; plan?: BlockRenderPlan }) {
   const { query, title } = content;
   const results = content.query_results ?? undefined;
   const rows = useMemo(() => chronologicalRows(results), [results]);
@@ -49,7 +51,7 @@ export default function LokiLogs({ content }: { content: LokiLogsContent }) {
       )}
       <QueryExpression expression={query.expression} />
       {body}
-      <SnapshotDescription text={content.text} />
+      <SnapshotDescription text={content.text} plan={plan} />
       <QueryDetails query={query} />
     </div>
   );

@@ -31,6 +31,15 @@ export interface QueryResults {
   series: QueryResultsSeries[];
 }
 
+/** Content of a Prometheus/AlertsMatcher block. */
+export interface AlertsMatcherContent {
+  labels_matchers?: LabelMatcher[];
+  /** RFC3339; the Go zero time (`0001-01-01…`) means "ongoing" for until. */
+  since: string;
+  until?: string;
+  query_results?: QueryResults | null;
+}
+
 /** A lane state transition: from `t` (unix seconds) the lane is `active` or not. */
 export interface LaneTransition {
   t: number;

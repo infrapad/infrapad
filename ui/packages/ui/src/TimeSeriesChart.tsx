@@ -19,6 +19,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { isoToUnix } from "./alertsData.js";
+import type { BlockRenderPlan } from "./annotationPlan.js";
 import { AXIS_STYLE, GRID_STYLE, SERIES_COLORS, TEXT_STYLE } from "./chartTheme.js";
 import { QueryExpression, SnapshotDescription } from "./snapshotBlockParts.js";
 import type { TimeSeriesChartContent, TimeSeriesQuery } from "./timeSeriesChartData.js";
@@ -56,8 +57,9 @@ interface PreparedSeries {
 /**
  * Render a stored Prometheus/TimeSeriesChart snapshot. Never queries
  * Prometheus: the window, step, and samples come from the stored content.
+ * The description renders through `plan` (annotation machinery, capture).
  */
-export default function TimeSeriesChart({ content }: { content: TimeSeriesChartContent }) {
+export default function TimeSeriesChart({ content, plan }: { content: TimeSeriesChartContent; plan?: BlockRenderPlan }) {
   const { query, title, unit } = content;
   const results = content.query_results ?? undefined;
 
@@ -94,7 +96,7 @@ export default function TimeSeriesChart({ content }: { content: TimeSeriesChartC
       )}
       <QueryExpression expression={query.expression} />
       {body}
-      <SnapshotDescription text={content.text} />
+      <SnapshotDescription text={content.text} plan={plan} />
       <QueryDetails query={query} />
     </div>
   );

@@ -358,6 +358,132 @@ test("keyboard capture, skipped content, non-optimistic saves, and rejected save
   await expect(cards.nth(1).locator(".infrapad-annotation-mark")).toHaveText(["target"]);
 });
 
+const chartDescription = "**Hypothesis**: fsync latency spikes during compaction windows.";
+const logsDescription = "Restart storm correlates with the latency spike.";
+
+// Snapshot blocks (Prometheus/TimeSeriesChart, Loki/Logs) keep their
+// specialized viewers while their Markdown description (content.text)
+// annotates through the shared plan: partial capture, whole-description
+// (not whole-block) promotion, mixed-selection warnings, and removal.
+test("snapshot descriptions annotate inside the specialized viewers", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Annotated snapshots" });
+  await post(request, `${document.name}/blocks`, { block: { type: "Prometheus/TimeSeriesChart", record: { content: {
+    query: {
+      expression: "histogram_quantile(0.99, rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m]))",
+      start: "2026-11-13T10:00:00Z", end: "2026-11-13T10:10:00Z", step_seconds: 60,
+    },
+    title: "etcd WAL fsync latency",
+    text: chartDescription,
+    query_results: { series: [{ labels: { instance: "etcd-1" }, samples: [[1794564000, 0.1], [1794564060, 0.4]] }] },
+  } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "Loki/Logs", record: { content: {
+    query: { expression: '{app="etcd"}', start: "2026-11-13T10:00:00Z", end: "2026-11-13T10:10:00Z", limit: 100 },
+    title: "etcd logs",
+    text: logsDescription,
+    query_results: { streams: [{ labels: { pod: "etcd-1" }, entries: [
+      { timestamp: "1794564000000000000", line: "etcd: applying compaction" },
+      { timestamp: "1794564060000000000", line: "etcd: restart complete" },
+    ] }] },
+  } } } });
+
+  await login(page, `/ui/${document.name}`);
+  const cards = page.locator(".infrapad-block-card");
+  await expect(cards).toHaveCount(2);
+  const chart = cards.nth(0);
+  const logs = cards.nth(1);
+  const description = chart.locator(".infrapad-snapshot-description");
+  const logsDescriptionElement = logs.locator(".infrapad-snapshot-description");
+
+  // The specialized viewers stay while the description carries mapped spans.
+  await expect(chart.locator(".infrapad-timeseries-chart svg").first()).toBeVisible();
+  await expect(chart.locator(".infrapad-snapshot-expression")).toContainText("histogram_quantile");
+  await expect(logs.locator(".infrapad-logs-list li")).toHaveCount(2);
+  await expect(description.locator("[data-infrapad-leaf-id]")).not.toHaveCount(0);
+
+  // Partial formatted-text capture inside the chart description.
+  const toolbar = page.getByRole("toolbar", { name: "Annotate selection" });
+  await dragSelect(page, await textPoint(description, "fsync", "start"), await textPoint(description, "latency", "end"));
+  await toolbar.getByRole("button", { name: "Highlight" }).click();
+  await expect(description.locator(".infrapad-annotation-mark")).toHaveText(["fsync latency"]);
+  await expect(chart.locator(".infrapad-timeseries-chart svg").first()).toBeVisible();
+
+  // Selecting the whole description hides the description source, not the
+  // whole block: the log entries stay visible.
+  await logsDescriptionElement.scrollIntoViewIfNeeded();
+  await dragSelect(page, await textPoint(logsDescriptionElement, "Restart", "start"), await textPoint(logsDescriptionElement, "spike.", "end"));
+  await toolbar.getByRole("button", { name: "Hide" }).click();
+  await expect(logsDescriptionElement).not.toContainText("Restart storm");
+  await expect(logs.locator(".infrapad-logs-list li")).toHaveCount(2);
+  const { blocks } = await get<{ blocks: Array<{ record: { annotations?: Array<{ id: string; action: string; path?: string }> } }> }>(request, `${document.name}/blocks`);
+  expect(blocks[1].record.annotations).toEqual([
+    { id: expect.any(String), action: "hide", path: "/content/text" },
+  ]);
+
+  // Occurrence-local reveal and re-hide of the hidden description.
+  await logsDescriptionElement.getByRole("button", { name: "Hidden content" }).click();
+  await expect(logsDescriptionElement.locator(".infrapad-annotation-revealed")).toContainText("Restart storm");
+  await logsDescriptionElement.getByRole("button", { name: "Hide again" }).click();
+  await expect(logsDescriptionElement).not.toContainText("Restart storm");
+
+  // A reload keeps the shared annotation state.
+  await page.reload();
+  await expect(description.locator(".infrapad-annotation-mark")).toHaveText(["fsync latency"]);
+  await expect(logsDescriptionElement.getByRole("button", { name: "Hidden content" })).toBeVisible();
+
+  // A selection touching the chart title and the query expression skips the
+  // unsupported portions with a warning; the description still annotates.
+  await dragSelect(page, await textPoint(chart, "etcd WAL fsync latency", "start"), await textPoint(description, "windows.", "end"));
+  await expect(toolbar).toContainText("Part of the selection cannot be annotated.");
+  await toolbar.getByRole("button", { name: "Highlight" }).click();
+  await expect(page.getByText("Some selected content could not be annotated and was skipped.")).toBeVisible();
+  await expect(description.locator(".infrapad-annotation-unit--highlight")).toBeVisible();
+  await expect(chart.locator(".infrapad-timeseries-title")).not.toHaveClass(/infrapad-annotation/);
+
+  // Removal through the existing per-block annotation list.
+  await chart.getByRole("button", { name: /^Annotations \(/ }).click();
+  const list = chart.locator(".infrapad-annotations-list");
+  await expect(list.locator(":scope > li")).toHaveCount(2);
+  await list.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await expect(list.locator(":scope > li")).toHaveCount(1);
+  await list.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(chart.getByText("This block has no annotations.")).toBeVisible();
+  await expect(description.locator(".infrapad-annotation-mark")).toHaveCount(0);
+  await expect(description.locator(".infrapad-annotation-unit--highlight")).toHaveCount(0);
+});
+
+// Unsafe description annotations use the standard block fallback: the
+// specialized viewer is replaced by the sanitized Markdown with the
+// warning, and whole-block effects remain available.
+test("unsafe snapshot annotations fall back to block Markdown, keeping whole-block effects", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Snapshot fallback" });
+  // A raw-text HTML element cannot be mapped, so an annotated description
+  // containing one cannot render safely.
+  const description = "Fallback evidence words.\n\n<textarea>raw text element</textarea>";
+  await post(request, `${document.name}/blocks`, { block: { type: "Prometheus/TimeSeriesChart", record: { content: {
+    query: { expression: "up", start: "2026-11-13T10:00:00Z", end: "2026-11-13T10:10:00Z", step_seconds: 60 },
+    title: "chart",
+    text: description,
+    query_results: { series: [{ labels: {}, samples: [[1794564000, 1]] }] },
+  } } } });
+  await post(request, `${document.name}/blocks/1/annotations`, { annotation: {
+    id: "evidence", action: "hide", path: "/content/text", range: range(description, "Fallback evidence"),
+  } });
+  await post(request, `${document.name}/blocks/1/annotations`, { annotation: { id: "whole", action: "hide" } });
+
+  await login(page, `/ui/${document.name}`);
+  const card = page.locator(".infrapad-block-card");
+  await expect(card).toHaveCount(1);
+  // Whole-block effects remain available around the fallback.
+  await expect(card.getByRole("button", { name: "Hidden block" })).toBeVisible();
+  await card.getByRole("button", { name: "Hidden block" }).click();
+  // Revealed: the standard fallback replaced the specialized viewer.
+  await expect(page.getByText("Some annotations could not be displayed.")).toBeVisible();
+  await expect(card.locator(".infrapad-timeseries-chart")).toHaveCount(0);
+  await expect(card.locator(".infrapad-annotation-revealed .infrapad-markdown-content")).toContainText("Fallback evidence words.");
+  await card.getByRole("button", { name: "Hide again" }).click();
+  await expect(card.getByRole("button", { name: "Hidden block" })).toBeVisible();
+});
+
 type Point = { x: number; y: number };
 
 // Viewport point at the start or end of the first occurrence of `needle` in
@@ -379,11 +505,17 @@ async function textPoint(container: Locator, needle: string, edge: "start" | "en
   }, { needle, edge });
 }
 
+// The app resolves a selection 120ms after the last selectionchange event;
+// interacting with the toolbar earlier can act on a stale mid-selection
+// state (e.g. a partial drag), so selection helpers wait for it to settle.
+const SELECTION_SETTLE_MS = 250;
+
 async function dragSelect(page: Page, from: Point, to: Point) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 8 });
   await page.mouse.up();
+  await page.waitForTimeout(SELECTION_SETTLE_MS);
 }
 
 // Places the caret before `needle` and extends the selection over it with
@@ -394,6 +526,7 @@ async function keyboardSelect(page: Page, container: Locator, needle: string) {
 
   for (let i = 0; i < needle.length; i++) await page.keyboard.press("Shift+ArrowRight");
   await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(needle);
+  await page.waitForTimeout(SELECTION_SETTLE_MS);
 }
 
 async function login(page: Page, path: string) {
