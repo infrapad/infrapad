@@ -1,0 +1,196 @@
+/* Resolve the em value to CSS px using the code element's font size before
+   inheritance. Annotation highlights use a different font size and must
+   inherit that px length, not reinterpret the em value using their own font. */
+@property --infrapad-inline-code-padding-inline {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 0px;
+}
+
+/* Annotations: shared highlights and reversible hidden evidence. Text ranges
+   use PatternFly's semantic highlight background/foreground pair; whole units
+   keep their normal background with a highlight accent and label.
+
+   A text range may render as several fragments (one per formatting element).
+   Each fragment's background bleeds past its text through padding cancelled
+   by an equal negative margin, so text positions and line breaks do not
+   change. Adjacent fragments overlap, hiding the rounded corners at internal
+   joins, and the outer edges get some breathing room. Joins stay closed only
+   while the corner radius does not exceed the bleed. Cloned decoration
+   repeats the (net-zero) bleed and rounded edges on every wrapped line. */
+.infrapad-annotation-mark {
+    --infrapad-annotation-mark-bleed: 3px;
+    --infrapad-annotation-mark-bleed-start: var(--infrapad-annotation-mark-bleed);
+    --infrapad-annotation-mark-bleed-end: var(--infrapad-annotation-mark-bleed);
+    background-color: var(--pf-t--global--background--color--highlight--default);
+    color: var(--pf-t--global--text--color--on-highlight);
+    border-radius: min(var(--pf-t--global--border--radius--tiny, 2px), var(--infrapad-annotation-mark-bleed));
+    padding: 0 var(--infrapad-annotation-mark-bleed-end) 0 var(--infrapad-annotation-mark-bleed-start);
+    margin: 0 calc(-1 * var(--infrapad-annotation-mark-bleed-end)) 0 calc(-1 * var(--infrapad-annotation-mark-bleed-start));
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+/* Inline elements paint their backgrounds and text in tree order, so a
+   fragment's bleed would cover the edge of the preceding glyph. Positioning
+   the mapped text leaves (without offsets, so no layout change) paints all
+   evidence text above every highlight background. */
+[data-infrapad-leaf-id] {
+    position: relative;
+}
+
+/* Inline code uses another font, so a highlight inside it would get a
+   different height than the surrounding prose highlight. The highlight takes
+   the prose font (which defines its painted height) while its text restores
+   the code font; the text renders identically and the line is unchanged.
+   Highlighted code drops its vertical padding (which never affects layout),
+   so its background stays within the highlight's height. */
+.infrapad-markdown-content :not(pre) > code:has(> .infrapad-annotation-mark) {
+    padding-block: 0;
+}
+
+.infrapad-markdown-content :not(pre) > code > .infrapad-annotation-mark {
+    font-family: var(--pf-t--global--font--family--body);
+    font-size: calc(1em / var(--infrapad-inline-code-font-scale));
+}
+
+.infrapad-markdown-content :not(pre) > code > .infrapad-annotation-mark > * {
+    font-family: var(--pf-t--global--font--family--mono);
+    font-size: calc(var(--infrapad-inline-code-font-scale) * 1em);
+}
+
+/* At the code's edges, extend the normal bleed over its padding as well. */
+.infrapad-markdown-content :not(pre) > code > .infrapad-annotation-mark:first-child {
+    --infrapad-annotation-mark-bleed-start: calc(var(--infrapad-inline-code-padding-inline) + var(--infrapad-annotation-mark-bleed));
+}
+
+.infrapad-markdown-content :not(pre) > code > .infrapad-annotation-mark:last-child {
+    --infrapad-annotation-mark-bleed-end: calc(var(--infrapad-inline-code-padding-inline) + var(--infrapad-annotation-mark-bleed));
+}
+
+/* Links stay recognizable inside highlighted text. */
+a .infrapad-annotation-mark {
+    text-decoration: underline;
+}
+
+.infrapad-annotation-label {
+    display: inline-block;
+    margin-right: var(--pf-t--global--spacer--sm);
+    padding: 0 var(--pf-t--global--spacer--xs);
+    border-radius: var(--pf-t--global--border--radius--small);
+    background-color: var(--pf-t--global--background--color--highlight--default);
+    color: var(--pf-t--global--text--color--on-highlight);
+    font-size: var(--pf-t--global--font--size--xs);
+    font-weight: var(--pf-t--global--font--weight--body--bold);
+    line-height: 1.5;
+    vertical-align: baseline;
+}
+
+div.infrapad-annotation-unit--highlight {
+    border-left: 3px solid var(--pf-t--global--background--color--highlight--default);
+    padding-left: var(--pf-t--global--spacer--sm);
+}
+
+div.infrapad-annotation-unit--highlight > .infrapad-annotation-label {
+    margin-bottom: var(--pf-t--global--spacer--xs);
+}
+
+span.infrapad-annotation-unit--highlight {
+    border-bottom: 2px solid var(--pf-t--global--background--color--highlight--default);
+}
+
+span.infrapad-annotation-unit--highlight > .infrapad-annotation-label {
+    margin-right: var(--pf-t--global--spacer--xs);
+}
+
+.infrapad-block-card.infrapad-block-card--highlighted {
+    box-shadow: inset 4px 0 0 0 var(--pf-t--global--background--color--highlight--default);
+}
+
+.infrapad-annotation-toggle {
+    display: inline-block;
+    margin: 0;
+    padding: 0 var(--pf-t--global--spacer--sm);
+    border: 1px dashed var(--pf-t--global--border--color--default);
+    border-radius: var(--pf-t--global--border--radius--pill);
+    background: none;
+    color: var(--pf-t--global--text--color--subtle);
+    font: inherit;
+    font-size: var(--pf-t--global--font--size--sm);
+    line-height: 1.5;
+    cursor: pointer;
+}
+
+.infrapad-annotation-toggle:hover,
+.infrapad-annotation-toggle:focus-visible {
+    border-color: var(--pf-t--global--border--color--hover);
+    color: var(--pf-t--global--text--color--link--default);
+}
+
+.infrapad-annotation-toggle:focus-visible {
+    outline: 2px solid var(--pf-t--global--border--color--clicked);
+    outline-offset: 1px;
+}
+
+div.infrapad-annotation-unit > .infrapad-annotation-toggle {
+    margin-bottom: var(--pf-t--global--spacer--xs);
+}
+
+span.infrapad-annotation-unit--revealed > .infrapad-annotation-toggle,
+.infrapad-annotation-revealed + .infrapad-annotation-toggle,
+.infrapad-annotation-toggle + .infrapad-annotation-revealed {
+    margin-left: var(--pf-t--global--spacer--xs);
+}
+
+/* Revealed hidden evidence stays de-emphasized. */
+.infrapad-annotation-revealed {
+    color: var(--pf-t--global--text--color--subtle);
+}
+
+div.infrapad-annotation-revealed {
+    border-left: 2px dashed var(--pf-t--global--border--color--default);
+    padding-left: var(--pf-t--global--spacer--sm);
+}
+
+.infrapad-annotations-warning {
+    margin-bottom: var(--pf-t--global--spacer--sm);
+}
+
+/* Annotation authoring */
+.infrapad-selection-toolbar {
+    position: fixed;
+    z-index: var(--pf-t--global--z-index--md, 300);
+    display: flex;
+    align-items: center;
+    gap: var(--pf-t--global--spacer--xs);
+    padding: var(--pf-t--global--spacer--xs);
+    border: 1px solid var(--pf-t--global--border--color--default);
+    border-radius: var(--pf-t--global--border--radius--small);
+    background-color: var(--pf-t--global--background--color--floating--default);
+    box-shadow: var(--pf-t--global--box-shadow--md);
+    user-select: none;
+}
+
+.infrapad-selection-toolbar-note {
+    font-size: var(--pf-t--global--font--size--sm);
+    color: var(--pf-t--global--text--color--subtle);
+}
+
+.infrapad-annotations-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    align-items: baseline;
+    gap: var(--pf-t--global--spacer--sm) var(--pf-t--global--spacer--md);
+}
+
+.infrapad-annotations-list .infrapad-annotations-segments {
+    margin-top: var(--pf-t--global--spacer--sm);
+    padding-inline-start: var(--pf-t--global--spacer--md);
+}
+
+.infrapad-annotations-scope,
+.infrapad-annotations-empty {
+    font-size: var(--pf-t--global--font--size--sm);
+    color: var(--pf-t--global--text--color--subtle);
+}

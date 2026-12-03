@@ -484,6 +484,57 @@ test("unsafe snapshot annotations fall back to block Markdown, keeping whole-blo
   await expect(card.getByRole("button", { name: "Hidden block" })).toBeVisible();
 });
 
+// Highlight continuity is paint-only: the highlighted copy of the evidence
+// lays out exactly like an unhighlighted copy, including across formatting
+// and wrapped lines.
+test("text highlights do not move evidence text", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Highlight geometry" });
+  const text = "Alpha *emphasis* and **bold** with a [link](https://example.com) then `inline code` and par`tial code`, " +
+    "mid**word**join. " + "A long wrapped sentence that keeps going. ".repeat(12);
+  for (let i = 0; i < 2; i++) {
+    await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "a", text } } } });
+  }
+  const highlighted = text.slice(text.indexOf("emphasis"), text.lastIndexOf("A long"));
+  await post(request, `${document.name}/blocks/1/annotations`, {
+    annotation: { id: "h", action: "highlight", path: "/content/text", range: range(text, highlighted) },
+  });
+
+  await login(page, `/ui/${document.name}`);
+  const contents = page.locator(".infrapad-block-card .infrapad-markdown-content");
+  await expect(contents).toHaveCount(2);
+  await expect(contents.nth(1).locator(".infrapad-annotation-mark")).toHaveCount(0);
+  const marks = contents.nth(0).locator(".infrapad-annotation-mark");
+  await expect(marks.first()).toHaveCSS("padding-left", /[1-9]/);
+
+  const geometry = (content: Locator) => content.evaluate((root) => {
+    const origin = root.getBoundingClientRect();
+    const rects: number[][] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      for (let i = 0; i < node.textContent!.length; i++) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const r = range.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue; // Collapsed whitespace.
+        rects.push([r.left - origin.left, r.top - origin.top, r.width, r.height]);
+      }
+    }
+    return { rects, height: origin.height };
+  });
+  const [withHighlight, without] = [await geometry(contents.nth(0)), await geometry(contents.nth(1))];
+  expect(withHighlight.rects.length).toBeGreaterThan(400);
+  expect(withHighlight.height).toBe(without.height);
+  // Splitting text into fragments may shift subpixel glyph advances slightly.
+  const moved = withHighlight.rects.flatMap((rect, i) =>
+    rect.some((v, j) => Math.abs(v - without.rects[i][j]) > 0.1) ? [`char ${i}: ${rect} vs ${without.rects[i]}`] : []);
+  expect(withHighlight.rects.length).toBe(without.rects.length);
+  expect(moved).toEqual([]);
+  // The highlight wraps (several line tops), so wrapped fragments are covered.
+  const lineTops = await marks.evaluateAll((all) => new Set(all.flatMap((m) => [...m.getClientRects()].map((r) => Math.round(r.top)))).size);
+  expect(lineTops).toBeGreaterThan(1);
+});
+
 type Point = { x: number; y: number };
 
 // Viewport point at the start or end of the first occurrence of `needle` in

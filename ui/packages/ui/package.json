@@ -14,7 +14,7 @@
   },
   "files": ["dist"],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/styles.css dist/styles.css",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp src/*.css dist/",
     "typecheck": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json --watch",
     "test": "vitest run"
