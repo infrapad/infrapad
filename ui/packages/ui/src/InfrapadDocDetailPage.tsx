@@ -22,7 +22,7 @@ import {
   Title,
 } from "@patternfly/react-core";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode, RefObject } from "react";
 
 import AlertsTimelineChart from "./AlertsTimelineChart.js";
 import { blockContent, blockTimestamp } from "./api.js";
@@ -31,12 +31,16 @@ import { useInfrapadClient } from "./infrapadClient.js";
 import BlockRevisionsPanel, { formatDate } from "./BlockRevisionsPanel.js";
 import {
   AnnotationAuthoringProvider,
+  AnnotationMenu,
   BlockAnnotationActions,
   BlockAnnotationsList,
+  findAnnotationMenuTrigger,
   SelectionToolbar,
   useAnnotationAuthoring,
   useBlockSelectionContext,
+  wholeBlockSegment,
 } from "./AnnotationAuthoring.js";
+import type { AnnotationMenuRequest, AnnotationMenuTrigger } from "./AnnotationAuthoring.js";
 import { recordAnnotations } from "./annotationPlan.js";
 import type { BlockRenderPlan } from "./annotationPlan.js";
 import {
@@ -242,19 +246,30 @@ function renderSpecializedBlock(
 /**
  * Whole-block hide: the body collapses behind a local reveal control while
  * the header stays visible. Revealing is temporary and never changes the
- * shared annotation.
+ * shared annotation; the adjacent menu trigger manages the annotation.
  */
-function HiddenBlockBody({ children }: { children: ReactNode }) {
+function HiddenBlockBody({ children, onMenu }: { children: ReactNode; onMenu: (trigger: HTMLElement) => void }) {
   const [revealed, setRevealed] = useState(false);
   const toggle = (
-    <button
-      type="button"
-      className="infrapad-annotation-toggle"
-      aria-expanded={revealed}
-      onClick={() => setRevealed((prev) => !prev)}
-    >
-      {revealed ? "Hide again" : "Hidden block"}
-    </button>
+    <>
+      <button
+        type="button"
+        className="infrapad-annotation-toggle"
+        aria-expanded={revealed}
+        onClick={() => setRevealed((prev) => !prev)}
+      >
+        {revealed ? "Hide again" : "Hidden block"}
+      </button>
+      <button
+        type="button"
+        className="infrapad-annotation-menu-trigger"
+        aria-haspopup="dialog"
+        aria-label="Hide annotation options"
+        onClick={(event) => onMenu(event.currentTarget)}
+      >
+        ⋯
+      </button>
+    </>
   );
   if (!revealed) {
     return (
@@ -285,12 +300,32 @@ const BlockCard = memo(function BlockCard({
   const presentationPlan = useBlockRenderPlan(block);
   const specialized = renderSpecializedBlock(block, presentationPlan);
   const body = useRef<HTMLDivElement>(null);
-  // Register provenance for the presentation actually rendered below.
-  useBlockSelectionContext(
-    block.blockNumber,
-    body,
-    specialized ? specialized.capturePlan : presentationPlan,
-  );
+  // Plan of the presentation actually rendered below: registered for
+  // selection capture and resolving annotation menu triggers.
+  const renderedPlan = specialized ? specialized.capturePlan : presentationPlan;
+  useBlockSelectionContext(block.blockNumber, body, renderedPlan);
+  const menu = useBlockAnnotationMenu(block, body);
+  const openOccurrenceMenu = (found: AnnotationMenuTrigger | undefined) => {
+    const occurrence = found && renderedPlan?.occurrences.get(found.occurrenceId);
+    if (!found || !occurrence) return false;
+    menu.open({
+      action: occurrence.action,
+      segments: occurrence.segments,
+      trigger: found.trigger,
+      focusTarget: found.focusTarget,
+    });
+    return true;
+  };
+  const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (openOccurrenceMenu(findAnnotationMenuTrigger(event.target, event.currentTarget))) {
+      event.preventDefault();
+    }
+  };
+  const openBlockMenu = (trigger: HTMLElement) => {
+    const segment = wholeBlockSegment(block);
+    if (!segment) return;
+    menu.open({ action: segment.annotation.action, segments: [segment], trigger, focusTarget: trigger });
+  };
   const content = specialized ? (
     specialized.content
   ) : (
@@ -348,7 +383,14 @@ const BlockCard = memo(function BlockCard({
             {blockTypeLabel(block.type)}
           </Label>
           {blockAnnotationEffect === "highlight" && (
-            <span className="infrapad-annotation-label">Highlighted</span>
+            <button
+              type="button"
+              className="infrapad-annotation-label"
+              aria-haspopup="dialog"
+              onClick={(event) => openBlockMenu(event.currentTarget)}
+            >
+              Highlighted
+            </button>
           )}
         </div>
       </CardHeader>
@@ -361,13 +403,18 @@ const BlockCard = memo(function BlockCard({
         </CardBody>
       )}
       <CardBody>
-        <div ref={body} className="infrapad-block-body">
+        <div
+          ref={body}
+          className="infrapad-block-body"
+          onClick={onBodyClick}
+        >
           {blockAnnotationEffect === "hide" ? (
-            <HiddenBlockBody>{content}</HiddenBlockBody>
+            <HiddenBlockBody onMenu={openBlockMenu}>{content}</HiddenBlockBody>
           ) : (
             content
           )}
         </div>
+        {menu.element}
       </CardBody>
       {showRevisions && (
         <CardBody className="infrapad-revisions-panel">
@@ -380,6 +427,75 @@ const BlockCard = memo(function BlockCard({
     </Card>
   );
 });
+
+/**
+ * Contextual annotation menu state of one block. The menu belongs to the
+ * block (and so the plan) it was opened from and closes when it changes,
+ * e.g. after a successful removal. Dismissal restores focus to the
+ * originating trigger when it still exists, otherwise to the block's
+ * annotations toggle.
+ */
+function useBlockAnnotationMenu(
+  block: InfrapadBlock,
+  body: RefObject<HTMLDivElement | null>,
+) {
+  const [state, setState] = useState<{
+    request: AnnotationMenuRequest;
+    block: InfrapadBlock;
+  }>();
+  const current = useRef(state);
+  current.current = state;
+
+  const restoreFocus = useCallback(
+    (request: AnnotationMenuRequest) => {
+      const target = request.focusTarget;
+      if (target.isConnected) target.focus();
+      if (window.document.activeElement === target) return;
+      body.current
+        ?.closest(".infrapad-block-card")
+        ?.querySelector<HTMLElement>(".infrapad-block-annotations-toggle")
+        ?.focus();
+    },
+    [body],
+  );
+
+  const close = useCallback(
+    (focus: boolean) => {
+      const open = current.current;
+      if (!open) return;
+      setState(undefined);
+      if (focus) restoreFocus(open.request);
+    },
+    [restoreFocus],
+  );
+
+  useEffect(() => {
+    const open = current.current;
+    if (!open || open.block === block) return;
+    setState(undefined);
+    // Focus was inside the removed menu (or lost with its trigger).
+    const active = window.document.activeElement;
+    if (!active || active === window.document.body) restoreFocus(open.request);
+  }, [block, restoreFocus]);
+
+  const open = useCallback(
+    (request: AnnotationMenuRequest) => {
+      // The same trigger toggles its menu.
+      setState((prev) =>
+        prev?.request.trigger === request.trigger
+          ? undefined
+          : { request, block },
+      );
+    },
+    [block],
+  );
+
+  const element =
+    state && state.block === block ? (
+      <AnnotationMenu request={state.request} onClose={close} />
+    ) : null;
+  return { open, element };
+}
 
 // ---- Page ----
 

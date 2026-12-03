@@ -10,7 +10,7 @@
 
 import type { Token, Tokens } from "marked";
 
-import type { InfrapadAnnotation, InfrapadBlock, InfrapadBlockRecord, InfrapadCard } from "./api.js";
+import type { AnnotationSegmentRef, InfrapadAnnotation, InfrapadBlock, InfrapadBlockRecord, InfrapadCard } from "./api.js";
 import { leafExtent, mapMarkdownPositions, MarkdownMappingError, plainTextLeaf } from "./markdownPositions.js";
 import type { MarkdownExtent, MarkdownInterval, MarkdownLeaf, TextMapping } from "./markdownPositions.js";
 import {
@@ -34,6 +34,8 @@ export interface BlockAnnotationEffect {
 export interface SourceAnnotation {
   annotation: InfrapadAnnotation;
   path: string;
+  /** Carrying member ("" for the record envelope). */
+  memberKey: string;
 }
 
 /** Annotations read from a record's envelopes, before applying mappings. */
@@ -77,6 +79,12 @@ export interface AnnotationOccurrence {
   label: string;
   /** Consecutive whole members combined into this local hidden occurrence. */
   itemCount?: number;
+  /**
+   * Exact stored segments this occurrence renders: one, or every member of
+   * a combined hidden run. In-memory references for removal, never a new
+   * stored or transport representation.
+   */
+  segments: AnnotationSegmentRef[];
 }
 
 /**
@@ -190,12 +198,12 @@ export function recordAnnotations(record: InfrapadBlockRecord | undefined): Reco
     } else if (record?.items) {
       result.failed = true;
     } else {
-      result.sources.push({ annotation, path: annotation.path });
+      result.sources.push({ annotation, path: annotation.path, memberKey: "" });
     }
   }
   for (const item of record?.items ?? []) {
     for (const annotation of item.annotations ?? []) {
-      result.sources.push({ annotation, path: `/items/@${item.key}${annotation.path ?? ""}` });
+      result.sources.push({ annotation, path: `/items/@${item.key}${annotation.path ?? ""}`, memberKey: item.key });
     }
   }
   return result;
@@ -206,7 +214,7 @@ export function recordAnnotations(record: InfrapadBlockRecord | undefined): Reco
  * whole-block effect is reported separately, independent of mappings.
  * Annotations that cannot be rendered safely leave the plan without cards.
  */
-export function planBlockAnnotations(block: Pick<InfrapadBlock, "record" | "presentation">): BlockRenderPlan {
+export function planBlockAnnotations(block: Pick<InfrapadBlock, "blockNumber" | "record" | "presentation">): BlockRenderPlan {
   const { block: effect, sources, failed } = recordAnnotations(block.record);
   const plan: BlockRenderPlan = {
     block: effect,
@@ -239,7 +247,7 @@ export function planBlockAnnotations(block: Pick<InfrapadBlock, "record" | "pres
     // Without annotations this is the plain-Markdown fallback.
     return { ...unrenderable(), failed: failed || sources.length > 0 };
   }
-  if (sources.length > 0 && (cards.length === 0 || !resolveOccurrences(plan, sources))) return unrenderable();
+  if (sources.length > 0 && (cards.length === 0 || !resolveOccurrences(plan, block.blockNumber, sources))) return unrenderable();
   try {
     plan.cards = cards.map(({ card, markdown, fields }) => ({
       card,
@@ -255,9 +263,10 @@ export function planBlockAnnotations(block: Pick<InfrapadBlock, "record" | "pres
 
 // Applies every source annotation to all spans mapping its exact path;
 // returns false if any cannot be rendered.
-function resolveOccurrences(plan: BlockRenderPlan, sources: SourceAnnotation[]): boolean {
+function resolveOccurrences(plan: BlockRenderPlan, blockNumber: number, sources: SourceAnnotation[]): boolean {
   const hiddenMembers: AnnotationOccurrence[] = [];
-  for (const [n, { annotation, path }] of sources.entries()) {
+  for (const [n, { annotation, path, memberKey }] of sources.entries()) {
+    const segment: AnnotationSegmentRef = { blockNumber, memberKey, annotation };
     let matches = 0;
     for (const surface of plan.surfaces.values()) {
       for (const span of flattenSourceSpans(surface.spans)) {
@@ -272,6 +281,7 @@ function resolveOccurrences(plan: BlockRenderPlan, sources: SourceAnnotation[]):
           kind: annotation.range ? "text" : "unit",
           surfaceId: surface.id,
           label: annotation.range ? "Hidden text" : MEMBER_PATH.test(path) ? "Hidden item" : "Hidden content",
+          segments: [segment],
           ...range,
         };
         plan.occurrences.set(id, occurrence);
@@ -299,6 +309,7 @@ function combineHiddenMembers(plan: BlockRenderPlan, hiddenMembers: AnnotationOc
         run.end = member.end;
         run.itemCount = (run.itemCount ?? 1) + 1;
         run.label = `Hidden items (${run.itemCount})`;
+        run.segments = [...run.segments, ...member.segments];
         plan.occurrences.delete(member.id);
       } else {
         run = member;

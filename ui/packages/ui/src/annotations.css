@@ -68,6 +68,20 @@
     --infrapad-annotation-mark-bleed-end: calc(var(--infrapad-inline-code-padding-inline) + var(--infrapad-annotation-mark-bleed));
 }
 
+/* Highlighted text opens its annotation menu (links keep navigating). */
+mark.infrapad-annotation-mark[data-infrapad-annotation-menu] {
+    cursor: pointer;
+}
+
+a mark.infrapad-annotation-mark[data-infrapad-annotation-menu] {
+    cursor: inherit;
+}
+
+button.infrapad-annotation-label:focus-visible {
+    outline: 2px solid var(--pf-t--global--border--color--clicked);
+    outline-offset: 1px;
+}
+
 /* Links stay recognizable inside highlighted text. */
 a .infrapad-annotation-mark {
     text-decoration: underline;
@@ -84,6 +98,17 @@ a .infrapad-annotation-mark {
     font-weight: var(--pf-t--global--font--weight--body--bold);
     line-height: 1.5;
     vertical-align: baseline;
+}
+
+/* Whole-unit/block labels are annotation menu triggers. */
+button.infrapad-annotation-label {
+    border: 0;
+    font-family: inherit;
+    cursor: pointer;
+}
+
+button.infrapad-annotation-label:hover {
+    text-decoration: underline;
 }
 
 div.infrapad-annotation-unit--highlight {
@@ -121,24 +146,70 @@ span.infrapad-annotation-unit--highlight > .infrapad-annotation-label {
     cursor: pointer;
 }
 
+/* Annotation menu trigger next to a hide's reveal control. */
+.infrapad-annotation-menu-trigger {
+    display: inline-block;
+    margin: 0 0 0 2px;
+    padding: 0 var(--pf-t--global--spacer--xs);
+    border: 1px solid transparent;
+    border-radius: var(--pf-t--global--border--radius--pill);
+    background: none;
+    color: var(--pf-t--global--text--color--subtle);
+    font: inherit;
+    font-size: var(--pf-t--global--font--size--sm);
+    line-height: 1.5;
+    cursor: pointer;
+}
+
 .infrapad-annotation-toggle:hover,
-.infrapad-annotation-toggle:focus-visible {
+.infrapad-annotation-toggle:focus-visible,
+.infrapad-annotation-menu-trigger:hover,
+.infrapad-annotation-menu-trigger:focus-visible {
     border-color: var(--pf-t--global--border--color--hover);
     color: var(--pf-t--global--text--color--link--default);
 }
 
-.infrapad-annotation-toggle:focus-visible {
+.infrapad-annotation-toggle:focus-visible,
+.infrapad-annotation-menu-trigger:focus-visible {
     outline: 2px solid var(--pf-t--global--border--color--clicked);
     outline-offset: 1px;
 }
 
-div.infrapad-annotation-unit > .infrapad-annotation-toggle {
+/* Keyboard trigger of a text highlight: invisible and out of the layout
+   until focused, then shown floating above its position. */
+.infrapad-annotation-menu-trigger--text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.infrapad-annotation-menu-trigger--text:focus-visible {
+    width: auto;
+    height: auto;
+    padding: 0 var(--pf-t--global--spacer--xs);
+    overflow: visible;
+    clip-path: none;
+    transform: translateY(-100%);
+    background-color: var(--pf-t--global--background--color--floating--default);
+}
+
+.infrapad-annotation-menu-trigger--text:focus-visible::before {
+    content: "⋯";
+}
+
+div.infrapad-annotation-unit > .infrapad-annotation-toggle,
+div.infrapad-annotation-unit > .infrapad-annotation-menu-trigger {
     margin-bottom: var(--pf-t--global--spacer--xs);
 }
 
 span.infrapad-annotation-unit--revealed > .infrapad-annotation-toggle,
 .infrapad-annotation-revealed + .infrapad-annotation-toggle,
-.infrapad-annotation-toggle + .infrapad-annotation-revealed {
+.infrapad-annotation-menu-trigger + .infrapad-annotation-revealed {
     margin-left: var(--pf-t--global--spacer--xs);
 }
 
@@ -193,4 +264,28 @@ div.infrapad-annotation-revealed {
 .infrapad-annotations-empty {
     font-size: var(--pf-t--global--font--size--sm);
     color: var(--pf-t--global--text--color--subtle);
+}
+
+/* Contextual annotation menu, floating next to its trigger. */
+.infrapad-annotation-menu {
+    position: fixed;
+    z-index: var(--pf-t--global--z-index--md, 300);
+    max-width: min(28rem, calc(100vw - 16px));
+    padding: var(--pf-t--global--spacer--sm);
+    border: 1px solid var(--pf-t--global--border--color--default);
+    border-radius: var(--pf-t--global--border--radius--small);
+    background-color: var(--pf-t--global--background--color--floating--default);
+    box-shadow: var(--pf-t--global--box-shadow--md);
+}
+
+.infrapad-annotation-menu-segments > li + li {
+    margin-top: var(--pf-t--global--spacer--xs);
+}
+
+.infrapad-annotation-menu-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--pf-t--global--spacer--xs);
+    margin-top: var(--pf-t--global--spacer--sm);
 }

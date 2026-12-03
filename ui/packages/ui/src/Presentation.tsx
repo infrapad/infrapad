@@ -30,8 +30,8 @@ import type { InfrapadBlock, InfrapadCard } from "./api.js";
 import { enforceHostMetadata, MarkupProvenance } from "./markupProvenance.js";
 
 /** Plans a block's presentation with its annotations (see annotationPlan.ts). */
-export function useBlockRenderPlan(block: Pick<InfrapadBlock, "presentation" | "record">): BlockRenderPlan {
-  return useMemo(() => planBlockAnnotations(block), [block.record, block.presentation]);
+export function useBlockRenderPlan(block: Pick<InfrapadBlock, "blockNumber" | "presentation" | "record">): BlockRenderPlan {
+  return useMemo(() => planBlockAnnotations(block), [block.blockNumber, block.record, block.presentation]);
 }
 
 /**

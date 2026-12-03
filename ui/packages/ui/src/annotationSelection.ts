@@ -110,7 +110,7 @@ export interface PromotedSelection {
  * Host-generated UI only, never evidence: annotation controls and labels,
  * card titles, field labels, and generated card links.
  */
-const UI_ONLY_SELECTOR = ".infrapad-annotation-toggle, .infrapad-annotation-label, [data-infrapad-ui-only]";
+const UI_ONLY_SELECTOR = ".infrapad-annotation-toggle, .infrapad-annotation-menu-trigger, .infrapad-annotation-label, [data-infrapad-ui-only]";
 const LEAF_SELECTOR = "[data-infrapad-leaf-id]";
 
 /**

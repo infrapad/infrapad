@@ -1,6 +1,7 @@
 // Annotation authoring in the document view: whole-block header actions, a
 // contextual selection toolbar, a block-accessible annotation list with
-// segment and logical removal, and save feedback. The document page owns
+// segment and logical removal, a contextual annotation menu opened from
+// displayed annotations (same removal scopes), and save feedback. The document page owns
 // the document state; useAnnotationAuthoring coordinates selections across
 // the blocks' presentations (each resolved against its own render plan) and
 // serializes annotation writes. Rendering changes only after the server
@@ -55,8 +56,10 @@ interface AnnotationAuthoring {
   registerBlock(blockNumber: number, context: BlockSelectionContext | undefined): void;
   applyAction(targets: AnnotationTarget[], action: Action, skipped: boolean): void;
   applyToSelection(action: Action): void;
-  removeSegment(segment: StoredSegment): void;
-  removeLogical(annotationId: string): void;
+  /** Resolves to whether the removal was saved. */
+  removeSegment(segment: StoredSegment): Promise<boolean>;
+  /** Resolves to whether the removal was saved. */
+  removeLogical(annotationId: string): Promise<boolean>;
 }
 
 const AnnotationAuthoringContext = createContext<AnnotationAuthoring | null>(null);
@@ -122,8 +125,8 @@ export function useAnnotationAuthoring(
   }, [document]);
 
   // Serialized write; the returned document replaces the current one.
-  const write = useCallback(async (request: () => Promise<AnnotationMutationResponse>, after: Feedback[] = []) => {
-    if (savingRef.current) return;
+  const write = useCallback(async (request: () => Promise<AnnotationMutationResponse>, after: Feedback[] = []): Promise<boolean> => {
+    if (savingRef.current) return false;
     savingRef.current = true;
     setSaving(true);
     setFeedback([]);
@@ -132,8 +135,10 @@ export function useAnnotationAuthoring(
       setDocument(updated);
       window.getSelection()?.removeAllRanges();
       setFeedback(after);
+      return true;
     } catch (err) {
       setFeedback([...after, saveFailure(err)]);
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -167,13 +172,11 @@ export function useAnnotationAuthoring(
     applyAction(pending.resolved.targets, action, pending.resolved.skipped);
   }, [applyAction, pending]);
 
-  const removeSegment = useCallback((segment: StoredSegment) => {
-    void write(() => client.removeAnnotation(docId, segment));
-  }, [client, docId, write]);
+  const removeSegment = useCallback((segment: StoredSegment) =>
+    write(() => client.removeAnnotation(docId, segment)), [client, docId, write]);
 
-  const removeLogical = useCallback((annotationId: string) => {
-    void write(() => client.removeLogicalAnnotation(docId, annotationId));
-  }, [client, docId, write]);
+  const removeLogical = useCallback((annotationId: string) =>
+    write(() => client.removeLogicalAnnotation(docId, annotationId)), [client, docId, write]);
 
   const authoring = useMemo<AnnotationAuthoring | null>(() => document && {
     document, saving, pending, registerBlock, applyAction, applyToSelection, removeSegment, removeLogical,
@@ -348,7 +351,7 @@ export function BlockAnnotationActions({ block, showList, onToggleList }: {
         Hide block
       </Button>
       {" · "}
-      <Button variant="link" isInline size="sm" aria-expanded={showList} onClick={onToggleList}>
+      <Button variant="link" isInline size="sm" className="infrapad-block-annotations-toggle" aria-expanded={showList} onClick={onToggleList}>
         Annotations ({count}){showList ? " ▾" : " ▸"}
       </Button>
     </span>
@@ -358,20 +361,16 @@ export function BlockAnnotationActions({ block, showList, onToggleList }: {
 /** Logical annotations touching this block, including all their live segments. */
 export function BlockAnnotationsList({ block }: { block: InfrapadBlock }) {
   const authoring = useAuthoring();
-  const sourcesByBlock = useMemo(() => new Map(
-    (authoring?.document.blocks ?? []).map((b) => [b.blockNumber, presentedSources(b)]),
-  ), [authoring?.document.blocks]);
+  const describe = useSegmentDescriptions(authoring?.document);
   if (!authoring) return null;
-  const groups = new Map(blockSegments(block).map((s) => [s.annotation.id, [] as StoredSegment[]]));
-  if (groups.size === 0) return <p className="infrapad-annotations-empty">This block has no annotations.</p>;
-  for (const segment of (authoring.document.blocks ?? []).flatMap(blockSegments)) {
-    groups.get(segment.annotation.id)?.push(segment);
-  }
+  const ids = new Set(blockSegments(block).map((s) => s.annotation.id));
+  if (ids.size === 0) return <p className="infrapad-annotations-empty">This block has no annotations.</p>;
+  const groups = new Map([...ids].map((id) => [id, logicalAnnotationSegments(authoring.document, id)]));
   const renderSegment = (segment: StoredSegment, showAction: boolean) => (
     <div className="infrapad-annotations-row">
       <div>
         {showAction && <AnnotationActionLabel action={segment.annotation.action} />}
-        <span className="infrapad-annotations-target">{describeSegment(segment, sourcesByBlock.get(segment.blockNumber)!)}</span>
+        <span className="infrapad-annotations-target">{describe(segment)}</span>
         {segment.blockNumber !== block.blockNumber && (
           <span className="infrapad-annotations-scope"> (outside current block)</span>
         )}
@@ -384,7 +383,6 @@ export function BlockAnnotationsList({ block }: { block: InfrapadBlock }) {
   return (
     <List isPlain isBordered className="infrapad-annotations-list">
       {[...groups].map(([id, segments]) => {
-        const blockCount = new Set(segments.map((s) => s.blockNumber)).size;
         return (
           <ListItem key={id} className="infrapad-annotations-item">
             {segments.length === 1 ? renderSegment(segments[0], true) : (
@@ -392,9 +390,7 @@ export function BlockAnnotationsList({ block }: { block: InfrapadBlock }) {
                 <div className="infrapad-annotations-row">
                   <div>
                     <AnnotationActionLabel action={segments[0].annotation.action} />
-                    <span className="infrapad-annotations-scope">
-                      {segments.length} segments in {blockCount} {blockCount === 1 ? "block" : "blocks"}
-                    </span>
+                    <span className="infrapad-annotations-scope">{segmentsSummary(segments, "in")}</span>
                   </div>
                   <Button variant="link" isInline size="sm" isDisabled={authoring.saving} onClick={() => authoring.removeLogical(id)}>
                     Remove
@@ -414,6 +410,190 @@ export function BlockAnnotationsList({ block }: { block: InfrapadBlock }) {
   );
 }
 
+/** A contextual annotation menu request from a displayed annotation. */
+export interface AnnotationMenuRequest {
+  action: Action;
+  /**
+   * Exact stored segments behind the trigger: one, or each member of a
+   * grouped hidden run (all sharing one logical ID).
+   */
+  segments: StoredSegment[];
+  /** Positions the menu. */
+  trigger: HTMLElement;
+  /** Receives focus when the menu is dismissed (the trigger's tab stop). */
+  focusTarget: HTMLElement;
+}
+
+/** Host annotation menu trigger found at a click or key event target. */
+export interface AnnotationMenuTrigger {
+  /** Occurrence ID, local to the block's render plan. */
+  occurrenceId: string;
+  trigger: HTMLElement;
+  focusTarget: HTMLElement;
+}
+
+const INTERACTIVE_SELECTOR = "a, button, input, select, textarea, label, summary, [contenteditable]";
+
+/**
+ * Finds the host-generated annotation menu trigger at `target` within a block
+ * `root`. Only sanitizer-verified host markup keeps the
+ * data-infrapad-annotation-menu attribute; the innermost trigger wins.
+ * Clicked highlighted text yields nothing inside links or embedded controls,
+ * or while a selection is being made, so navigation and selection keep their
+ * normal behavior.
+ */
+export function findAnnotationMenuTrigger(target: EventTarget | null, root: HTMLElement): AnnotationMenuTrigger | undefined {
+  if (!(target instanceof Element)) return undefined;
+  const trigger = target.closest<HTMLElement>("[data-infrapad-annotation-menu]");
+  const occurrenceId = trigger?.dataset.infrapadAnnotationMenu;
+  if (!trigger || occurrenceId === undefined || !root.contains(trigger)) return undefined;
+  if (trigger.tagName !== "MARK") return { occurrenceId, trigger, focusTarget: trigger };
+  const interactive = target.closest(INTERACTIVE_SELECTOR);
+  if (interactive && root.contains(interactive)) return undefined;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) return undefined;
+  // The occurrence's keyboard trigger (formatting fragments share it).
+  const focusTarget = root.querySelector<HTMLElement>(
+    `button[data-infrapad-annotation-menu="${CSS.escape(occurrenceId)}"]`,
+  ) ?? trigger;
+  return { occurrenceId, trigger, focusTarget };
+}
+
+/** The stored whole-block segment, read directly from the block envelope. */
+export function wholeBlockSegment(block: Pick<InfrapadBlock, "blockNumber" | "record">): StoredSegment | undefined {
+  return blockSegments(block).find((s) => s.memberKey === "" && !s.annotation.path);
+}
+
+/**
+ * Contextual menu for a displayed annotation, floating next to its trigger.
+ * Offers exact removal of each stored segment behind the trigger and, when
+ * the logical annotation has several live segments, document-wide logical
+ * removal. Choices submit immediately through the serialized authoring
+ * writes; they are unavailable while saving. Escape (restoring focus) and
+ * outside clicks dismiss it. The owner closes it when the plan or document
+ * that produced the request changes, including after a successful removal.
+ */
+export function AnnotationMenu({ request, onClose }: {
+  request: AnnotationMenuRequest;
+  onClose: (restoreFocus: boolean) => void;
+}) {
+  const authoring = useAuthoring();
+  const describe = useSegmentDescriptions(authoring?.document);
+  const menu = useRef<HTMLDivElement>(null);
+  const [position, setPosition] = useState<{ top: number; left: number }>();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const rect = request.trigger.getBoundingClientRect();
+      const height = menu.current?.offsetHeight ?? 0;
+      const width = menu.current?.offsetWidth ?? 0;
+      const below = rect.bottom + 6;
+      const top = below + height > window.innerHeight && rect.top - height - 6 > 0 ? rect.top - height - 6 : below;
+      setPosition({ top, left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)) });
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [request]);
+
+  useEffect(() => {
+    menu.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      // The trigger itself toggles the menu through its owner.
+      if (menu.current?.contains(target) || request.trigger.contains(target)) return;
+      onCloseRef.current(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current(true);
+      } else if (event.key === "Tab" && menu.current?.contains(window.document.activeElement)) {
+        // Keep keyboard focus cycling within the menu.
+        const buttons = [...menu.current.querySelectorAll<HTMLElement>("button")];
+        const edge = event.shiftKey ? buttons[0] : buttons[buttons.length - 1];
+        if (window.document.activeElement === edge) {
+          event.preventDefault();
+          (event.shiftKey ? buttons[buttons.length - 1] : buttons[0]).focus();
+        }
+      }
+    };
+    // A selection made elsewhere (e.g. double-clicking highlighted text)
+    // dismisses the menu instead of competing with the selection toolbar.
+    const onSelectionChange = () => {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && !menu.current?.contains(selection.anchorNode)) onCloseRef.current(false);
+    };
+    window.document.addEventListener("pointerdown", onPointerDown, true);
+    window.document.addEventListener("keydown", onKeyDown);
+    window.document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      window.document.removeEventListener("pointerdown", onPointerDown, true);
+      window.document.removeEventListener("keydown", onKeyDown);
+      window.document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [request]);
+
+  if (!authoring) return null;
+  const { saving } = authoring;
+  const annotationId = request.segments[0].annotation.id;
+  const logical = logicalAnnotationSegments(authoring.document, annotationId);
+  // A successful save replaces the document, which closes the menu (and
+  // restores focus) through its owner; a failed one keeps it open.
+  const remove = (save: () => Promise<boolean>) => {
+    if (!saving) void save();
+  };
+  const run = request.segments.length > 1;
+  return createPortal(
+    <div
+      ref={menu}
+      role="dialog"
+      aria-label={request.action === "highlight" ? "Highlight annotation" : "Hide annotation"}
+      className="infrapad-annotation-menu"
+      // Off-screen until measured, still focusable.
+      style={position ?? { top: -10000, left: -10000 }}
+    >
+      <List isPlain className="infrapad-annotation-menu-segments">
+        {request.segments.map((segment, i) => (
+          <ListItem key={i}>
+            <div className="infrapad-annotations-row">
+              <div>
+                {i === 0 && <AnnotationActionLabel action={request.action} />}
+                <span className="infrapad-annotations-target">{describe(segment)}</span>
+              </div>
+              {run && (
+                <Button variant="link" isInline size="sm" isAriaDisabled={saving} onClick={() => remove(() => authoring.removeSegment(segment))}>
+                  Remove
+                </Button>
+              )}
+            </div>
+          </ListItem>
+        ))}
+      </List>
+      <div className="infrapad-annotation-menu-actions">
+        {!run && (
+          <Button variant="secondary" size="sm" isAriaDisabled={saving} onClick={() => remove(() => authoring.removeSegment(request.segments[0]))}>
+            {logical.length === 1 ? "Remove" : "Remove this segment"}
+          </Button>
+        )}
+        {logical.length > 1 && (
+          <Button variant="secondary" isDanger size="sm" isAriaDisabled={saving} onClick={() => remove(() => authoring.removeLogical(annotationId))}>
+            Remove entire annotation ({segmentsSummary(logical, "across")})
+          </Button>
+        )}
+        {saving && <Spinner size="sm" aria-label="Saving annotations" />}
+      </div>
+    </div>,
+    window.document.body,
+  );
+}
+
 function AnnotationActionLabel({ action }: { action: Action }) {
   return (
     <>
@@ -421,6 +601,28 @@ function AnnotationActionLabel({ action }: { action: Action }) {
         {action === "highlight" ? "Highlight" : "Hide"}
       </Label>{" "}
     </>
+  );
+}
+
+/** Every live segment of a logical annotation across the loaded document. */
+function logicalAnnotationSegments(document: InfrapadDocument, annotationId: string): StoredSegment[] {
+  return (document.blocks ?? []).flatMap(blockSegments).filter((s) => s.annotation.id === annotationId);
+}
+
+/** Document-wide counts, e.g. "4 segments in 3 blocks". */
+function segmentsSummary(segments: StoredSegment[], preposition: string): string {
+  const blockCount = new Set(segments.map((s) => s.blockNumber)).size;
+  return `${segments.length} segments ${preposition} ${blockCount} ${blockCount === 1 ? "block" : "blocks"}`;
+}
+
+/** Readable segment descriptions, using each segment's own block's sources. */
+function useSegmentDescriptions(document: InfrapadDocument | undefined): (segment: StoredSegment) => string {
+  const sourcesByBlock = useMemo(() => new Map(
+    (document?.blocks ?? []).map((b) => [b.blockNumber, presentedSources(b)]),
+  ), [document?.blocks]);
+  return useCallback(
+    (segment: StoredSegment) => describeSegment(segment, sourcesByBlock.get(segment.blockNumber) ?? new Map()),
+    [sourcesByBlock],
   );
 }
 

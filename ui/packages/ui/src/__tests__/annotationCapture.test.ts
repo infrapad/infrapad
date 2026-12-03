@@ -39,6 +39,7 @@ const bodies = {
 
 function conversation(annotations: Record<string, InfrapadAnnotation[]> = {}) {
   return {
+    blockNumber: 7,
     record: { items: (["m1", "m2", "m3"] as const).map((key) => ({ key, timestamp: "", content: {}, annotations: annotations[key] })) },
     presentation: {
       cards: [{ markdown: member("m1", "Alice", bodies.m1) + member("m2", "Bob", bodies.m2, ["https://e.com/x", "https://e.com/x"]) + member("m3", "Bob", bodies.m3) }],

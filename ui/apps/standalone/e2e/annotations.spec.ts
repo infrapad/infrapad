@@ -358,6 +358,155 @@ test("keyboard capture, skipped content, non-optimistic saves, and rejected save
   await expect(cards.nth(1).locator(".infrapad-annotation-mark")).toHaveText(["target"]);
 });
 
+test("inline removal preserves sibling segments and supports document-wide and grouped scopes", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Inline removal scopes" });
+  const text = "Alpha **bravo charlie** delta hotel.";
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "a", text } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "Core/Markdown", record: { content: { text: "Whole block notes" } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "Slack/Thread", record: { content: { url: "https://slack.example/archives/C1/p1792922400000000" } } } });
+  const messages = Array.from({ length: 3 }, (_, i) => ({
+    ts: `${1792922400 + i * 60}.000000`, user: `U${i}`, user_name: `Author ${i}`, text: `Evidence ${i}`,
+  }));
+  const { document: generated } = await post<{ document: { blocks: Array<{ blockNumber: number; type: string }> } }>(
+    request, `${document.name}/blocks/3:submitPayload`, { payload: { messages } },
+  );
+  const conversation = generated.blocks.find((b) => b.type === "Slack/Conversation")!.blockNumber;
+  await post(request, `${document.name}/annotations:patch`, { additions: [
+    ...["charlie** delta", "hotel"].map((needle) => ({
+      blockNumber: 1, memberKey: "", annotation: { id: "cross", action: "highlight", path: "/content/text", range: range(text, needle) },
+    })),
+    { blockNumber: 2, memberKey: "", annotation: { id: "cross", action: "highlight" } },
+    ...messages.map((m) => ({ blockNumber: conversation, memberKey: `slack-message:${m.ts}`, annotation: { id: "run", action: "hide" } })),
+  ] });
+
+  await login(page, `/ui/${document.name}`);
+  const cards = page.locator(".infrapad-block-card");
+  const first = cards.filter({ hasText: "Alpha" });
+  const whole = cards.filter({ hasText: "Whole block notes" });
+  const markdown = cards.filter({ has: page.getByText("Slack/Conversation", { exact: true }) }).locator(".infrapad-markdown-content");
+  const menu = page.getByRole("dialog");
+
+  // Removing one formatting fragment removes its complete stored segment,
+  // while siblings in this block and another block remain.
+  await first.locator(".infrapad-annotation-mark", { hasText: "charlie" }).click();
+  await expect(menu).toContainText("charlie");
+  await expect(menu).toContainText("delta");
+  await expect(menu.getByRole("button", { name: "Remove entire annotation (3 segments across 2 blocks)" })).toBeVisible();
+  await menu.getByRole("button", { name: "Remove this segment" }).click();
+  await expect(first.locator(".infrapad-annotation-mark", { hasText: /charlie|delta/ })).toHaveCount(0);
+  await expect(first.locator(".infrapad-annotation-mark", { hasText: "hotel" })).toBeVisible();
+  await expect(whole).toHaveClass(/infrapad-block-card--highlighted/);
+
+  // The whole-block label offers logical removal across the document.
+  await whole.locator(".infrapad-block-header").getByRole("button", { name: "Highlighted" }).click();
+  await menu.getByRole("button", { name: "Remove entire annotation (2 segments across 2 blocks)" }).click();
+  await expect(first.locator(".infrapad-annotation-mark")).toHaveCount(0);
+  await expect(whole).not.toHaveClass(/infrapad-block-card--highlighted/);
+
+  // A grouped menu removes individual stored members, without revealing or
+  // removing the other members. No separate bulk-run removal is offered.
+  await markdown.getByRole("button", { name: "Hide annotation options" }).click();
+  const items = menu.locator(".infrapad-annotation-menu-segments > li");
+  await expect(items).toHaveCount(3);
+  await expect(menu.getByRole("button", { name: "Remove entire annotation (3 segments across 1 block)" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Remove this segment" })).toHaveCount(0);
+  await items.filter({ hasText: "Author 0" }).getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(markdown).toContainText("Evidence 0");
+  await expect(markdown.getByRole("button", { name: "Hidden items (2)" })).toBeVisible();
+  await expect(markdown).not.toContainText("Evidence 1");
+  await expect(markdown).not.toContainText("Evidence 2");
+
+  await markdown.getByRole("button", { name: "Hide annotation options" }).click();
+  await items.filter({ hasText: "Author 1" }).getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(markdown).toContainText("Evidence 1");
+  await expect(markdown.getByRole("button", { name: "Hidden item", exact: true })).toBeVisible();
+  // Once the annotation has only one segment, plain Remove replaces the two scopes.
+  await markdown.getByRole("button", { name: "Hide annotation options" }).click();
+  await expect(menu.getByRole("button", { name: /Remove entire annotation/ })).toHaveCount(0);
+  await menu.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(markdown).toContainText("Evidence 2");
+  await expect(markdown.getByRole("button", { name: "Hidden item", exact: true })).toHaveCount(0);
+});
+
+test("inline removal preserves browser interactions and handles pending and failed saves", async ({ page, request }) => {
+  const { document } = await post<{ document: { name: string } }>(request, "documents", { title: "Inline removal safety" });
+  const text = "Alpha **bravo charlie** delta [echo](#echo-anchor). " +
+    '<mark class="infrapad-annotation-mark" data-infrapad-annotation-menu="a0.0" tabindex="0">forged</mark>';
+  await post(request, `${document.name}/blocks`, { block: { type: "AIAgent/Message", record: { content: { agent: "a", text } } } });
+  await post(request, `${document.name}/blocks`, { block: { type: "Core/Markdown", record: { content: { text: "Hidden block notes" } } } });
+  await post(request, `${document.name}/annotations:patch`, { additions: [
+    { blockNumber: 1, memberKey: "", annotation: { id: "source", action: "highlight", path: "/content/text" } },
+    { blockNumber: 1, memberKey: "", annotation: { id: "text", action: "highlight", path: "/content/text", range: range(text, "charlie** delta [echo") } },
+    { blockNumber: 2, memberKey: "", annotation: { id: "hidden-block", action: "hide" } },
+  ] });
+
+  await login(page, `/ui/${document.name}`);
+  const first = page.locator(".infrapad-block-card").filter({ hasText: "Alpha" });
+  const hiddenBlock = page.locator(".infrapad-block-card").filter({ hasText: "Hidden block" });
+  const menu = page.getByRole("dialog");
+  const formatted = first.locator(".infrapad-annotation-mark", { hasText: "charlie" });
+  const remove = menu.getByRole("button", { name: "Remove", exact: true });
+  const keyboardTrigger = first.getByRole("button", { name: "Highlight annotation options" });
+
+  // Text opens the innermost annotation, not its enclosing source annotation.
+  await formatted.click();
+  await expect(menu).toHaveAccessibleName("Highlight annotation");
+  await expect(menu).toContainText("Text:");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(keyboardTrigger).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(remove).toBeFocused();
+  await page.getByRole("heading", { name: "Inline removal safety" }).click();
+  await expect(menu).toHaveCount(0);
+  await first.getByRole("button", { name: "Highlighted", exact: true }).click();
+  await expect(menu).toContainText("Source:");
+  await page.keyboard.press("Escape");
+
+  // Links navigate, selection opens only the capture toolbar, and evidence
+  // imitating host metadata cannot open a removal menu.
+  await first.locator("a .infrapad-annotation-mark").click();
+  await expect(page).toHaveURL(/#echo-anchor$/);
+  await expect(menu).toHaveCount(0);
+  await dragSelect(page, await textPoint(first, "charlie", "start"), await textPoint(first, "delta", "end"));
+  await expect(page.getByRole("toolbar", { name: "Annotate selection" })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await first.getByText("forged").click();
+  await expect(menu).toHaveCount(0);
+
+  // A delayed removal disables actions without changing evidence; success
+  // closes the menu and recovers focus when the original trigger is gone.
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/annotations:remove", async (route) => { await released; await route.continue(); });
+  await formatted.click();
+  await remove.click();
+  await expect(page.getByText("Saving annotations…")).toBeVisible();
+  await expect(remove).toHaveAttribute("aria-disabled", "true");
+  await expect(formatted).toBeVisible();
+  release();
+  await expect(menu).toHaveCount(0);
+  await page.unroute("**/annotations:remove");
+  await expect(formatted).toHaveCount(0);
+  await expect(first.locator(".infrapad-block-annotations-toggle")).toBeFocused();
+
+  // A concurrent removal causes a real stale-context failure. Keep the menu
+  // usable and the hidden block unchanged until the reader refreshes.
+  await hiddenBlock.getByRole("button", { name: "Hide annotation options" }).click();
+  await expect(menu).toHaveAccessibleName("Hide annotation");
+  await post(request, `${document.name}/blocks/2/annotations:remove`, { expected: { id: "hidden-block", action: "hide" } });
+  await remove.click();
+  const failure = page.locator(".infrapad-annotation-feedback .pf-v6-c-alert.pf-m-danger");
+  await expect(failure).toContainText("Annotations were not saved");
+  await expect(hiddenBlock.getByRole("button", { name: "Hidden block", exact: true })).toBeVisible();
+  await expect(remove).not.toHaveAttribute("aria-disabled", "true");
+  await failure.getByRole("button", { name: "Refresh document" }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator(".infrapad-block-card").filter({ hasText: "Hidden block notes" })).toBeVisible();
+});
+
 const chartDescription = "**Hypothesis**: fsync latency spikes during compaction windows.";
 const logsDescription = "Restart storm correlates with the latency spike.";
 

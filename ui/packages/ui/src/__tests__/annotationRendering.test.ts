@@ -40,6 +40,7 @@ const range = (text: string, start: number, end: number) => ({
 
 function conversationBlock(annotations: Record<string, InfrapadAnnotation[]>, record: Partial<InfrapadBlockRecord> = {}) {
   return {
+    blockNumber: 1,
     record: {
       ...record,
       items: ["m1", "m2", "m3"].map((key) => ({ key, timestamp: "", content: {}, annotations: annotations[key] })),
@@ -49,11 +50,11 @@ function conversationBlock(annotations: Record<string, InfrapadAnnotation[]>, re
 }
 
 function textBlock(markdown: string, annotations: InfrapadAnnotation[] = []) {
-  return { record: { content: {}, annotations }, presentation: { cards: [{ markdown: src("/content/text", markdown) }] } };
+  return { blockNumber: 1, record: { content: {}, annotations }, presentation: { cards: [{ markdown: src("/content/text", markdown) }] } };
 }
 
-function plan(block: { record: InfrapadBlockRecord; presentation: InfrapadPresentation }): BlockRenderPlan {
-  const prepared = planBlockAnnotations(block);
+function plan(block: { blockNumber?: number; record: InfrapadBlockRecord; presentation: InfrapadPresentation }): BlockRenderPlan {
+  const prepared = planBlockAnnotations({ blockNumber: 1, ...block });
   expect(prepared.failed).toBe(false);
   return prepared;
 }
@@ -147,12 +148,12 @@ describe("annotation rendering", () => {
   it("highlights partial ranges by UTF-8 offsets without breaking formatting", () => {
     const text = bodies.m1;
     const second = text.indexOf("down", text.indexOf("down") + 1);
-    const html = visible(render(plan(conversationBlock({ m1: [
+    const html = withoutMenus(visible(render(plan(conversationBlock({ m1: [
       // From inside the bold word across UTF-8, code and into the link label.
       { id: "h1", action: "highlight", path: "/content/body", range: range(text, text.indexOf("own"), second + 2) },
       // Repeated text: only the last occurrence.
       { id: "h2", action: "highlight", path: "/content/body", range: range(text, text.length - 4, text.length) },
-    ] }))));
+    ] })))));
     expect(html).toContain(
       'Is it <strong>d<mark class="infrapad-annotation-mark">own</mark></strong><mark class="infrapad-annotation-mark">? čau </mark>' +
       '<code><mark class="infrapad-annotation-mark">x</mark></code><mark class="infrapad-annotation-mark"> </mark>' +
@@ -166,7 +167,7 @@ describe("annotation rendering", () => {
     const html = render(prepared);
     const [mark] = mappedSpans(html.slice(html.indexOf("<mark")));
     expect(prepared.textLeaves.get(mark.id)!.text).toBe("Is it");
-    expect(html).toMatch(/<mark class="infrapad-annotation-mark" data-infrapad-authenticity="[^"]*"><span data-infrapad-leaf-id=/);
+    expect(withoutMenus(html)).toMatch(/<mark class="infrapad-annotation-mark" data-infrapad-authenticity="[^"]*"><span data-infrapad-leaf-id=/);
   });
 
   it("collapses hidden units and text with occurrence-local reveal", () => {
@@ -247,6 +248,40 @@ describe("annotation rendering", () => {
     expect(visible(render(separated))).toContain("Checking.");
   });
 
+  it("associates every occurrence with its exact stored segments", () => {
+    const text = bodies.m1;
+    const highlight: InfrapadAnnotation = { id: "h", action: "highlight", path: "/content/body", range: range(text, text.indexOf("own"), text.indexOf("č")) };
+    const attachment: InfrapadAnnotation = { id: "y", action: "hide", path: "/content/attachments/@url:a" };
+    const prepared = plan({ ...conversationBlock({ m1: [highlight], m2: [attachment] }), blockNumber: 4 });
+    const [highlighted, first, second] = [...prepared.occurrences.values()];
+    // Formatting fragments of one stored segment share its occurrence and
+    // one keyboard trigger per inline context.
+    expect(highlighted.segments).toEqual([{ blockNumber: 4, memberKey: "m1", annotation: highlight }]);
+    const html = render(prepared);
+    const marks = [...html.matchAll(/<mark [^>]*>/g)].map(([m]) => m);
+    expect(marks.length).toBeGreaterThan(1);
+    expect(marks.every((m) => m.includes(`data-infrapad-annotation-menu="${highlighted.id}"`))).toBe(true);
+    const triggers = [...html.matchAll(/<button [^>]*infrapad-annotation-menu-trigger--text[^>]*>/g)].map(([b]) => b);
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toContain(`data-infrapad-annotation-menu="${highlighted.id}"`);
+    expect(html.indexOf(triggers[0])).toBeLessThan(html.indexOf(marks[0]));
+    // Repeated rendering of one stored segment (duplicate atomic key): local
+    // occurrences, the same exact segment.
+    expect(first.id).not.toBe(second.id);
+    expect(first.segments).toEqual([{ blockNumber: 4, memberKey: "m2", annotation: attachment }]);
+    expect(second.segments).toEqual(first.segments);
+
+    // A grouped hidden run keeps every constituent segment, in order.
+    const run = plan(conversationBlock({
+      m1: [{ id: "run", action: "hide" }],
+      m2: [{ id: "run", action: "hide" }],
+    }));
+    const [grouped] = [...run.occurrences.values()];
+    expect(grouped.itemCount).toBe(2);
+    expect(grouped.segments.map((s) => s.memberKey)).toEqual(["m1", "m2"]);
+    expect(render(run)).toContain(`data-infrapad-annotation-menu="${grouped.id}"`);
+  });
+
   it("wraps mapped field values", () => {
     const prepared = plan({
       record: { content: {}, annotations: [{ id: "h", action: "highlight", path: "/content/id" }] },
@@ -254,7 +289,8 @@ describe("annotation rendering", () => {
     });
     const [highlighted, other] = prepared.cards![0].fields;
     expect(visible(render(prepared, [], highlighted))).toBe(
-      '<span class="infrapad-annotation-unit infrapad-annotation-unit--highlight"><span class="infrapad-annotation-label">Highlighted</span>Q1</span>',
+      '<span class="infrapad-annotation-unit infrapad-annotation-unit--highlight"><button type="button" class="infrapad-annotation-label" ' +
+      `data-infrapad-annotation-menu="${[...prepared.occurrences.keys()][0]}" aria-haspopup="dialog">Highlighted</button>Q1</span>`,
     );
     // Unannotated plain text is literal and still mapped.
     const html = render(prepared, [], other);
@@ -282,7 +318,7 @@ describe("annotation rendering", () => {
     const malformed = planBlockAnnotations({ ...conversationBlock({ m1: [{ id: "h", action: "highlight" }] }), presentation: { cards: [{ markdown: "<infrapad-source>" }] } });
     expect(malformed.failed).toBe(true);
     // Without annotations, malformed markup silently uses the Markdown body.
-    const unmarked = planBlockAnnotations({ record: {}, presentation: { cards: [{ markdown: "</infrapad-source>" }] } });
+    const unmarked = planBlockAnnotations({ blockNumber: 1, record: {}, presentation: { cards: [{ markdown: "</infrapad-source>" }] } });
     expect(unmarked.cards).toBeUndefined();
     expect(unmarked.failed).toBe(false);
 
@@ -299,8 +335,17 @@ describe("annotation rendering", () => {
   });
 });
 
+// Reveal control with its adjacent annotation menu trigger.
 function toggle(id: string, label: string, expanded = false) {
-  return `<button type="button" class="infrapad-annotation-toggle" data-infrapad-reveal="${id}" aria-expanded="${expanded}">${label}</button>`;
+  return `<button type="button" class="infrapad-annotation-toggle" data-infrapad-reveal="${id}" aria-expanded="${expanded}">${label}</button>` +
+    `<button type="button" class="infrapad-annotation-menu-trigger" data-infrapad-annotation-menu="${id}" aria-haspopup="dialog" aria-label="Hide annotation options">⋯</button>`;
+}
+
+// Highlight markup without its menu triggers and metadata.
+function withoutMenus(html: string): string {
+  return html
+    .replace(/<button type="button" class="infrapad-annotation-menu-trigger infrapad-annotation-menu-trigger--text"[^>]*><\/button>/g, "")
+    .replace(/ data-infrapad-annotation-menu="[^"]*"/g, "");
 }
 
 function hiddenUnit(id: string, label: string) {

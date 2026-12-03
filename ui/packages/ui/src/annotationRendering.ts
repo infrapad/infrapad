@@ -97,21 +97,38 @@ function hostExtensions(context: RenderContext): RendererExtension[] {
  * wrapper only); partial text is marked, or collapsed into one placeholder
  * per inline context. Revealed evidence is de-emphasized after a control
  * to hide it again. Collapsed fragments do not render their children.
+ *
+ * Annotation menu triggers carry the occurrence ID
+ * (`data-infrapad-annotation-menu`), resolved against the same plan: every
+ * text highlight fragment (clicked; not focusable, since focusable text
+ * breaks starting a selection on it in Chromium), a keyboard trigger
+ * before the first highlight fragment per inline context (visually hidden
+ * until focused), whole-unit highlight labels, and a separate trigger next
+ * to each hide's reveal control.
  */
 function renderFragment(parser: Parser, token: AnnotationFragmentToken, { plan, revealed, provenance }: RenderContext): string {
   const occurrence = plan.occurrences.get(token.occurrenceId)!;
   const h = () => provenance.authenticityAttribute();
   const children = (tokens: Token[]) => (token.shape === "block" ? parser.parse(tokens, token.top) : parser.parseInline(tokens));
   const isRevealed = revealed.has(occurrence.id);
-  const control = (expanded: boolean) => (token.control ? toggle(occurrence, expanded, h()) : "");
+  const control = (expanded: boolean) => (token.control ? toggle(occurrence, expanded, h()) + menuTrigger(occurrence, h()) : "");
+  const menu = `data-infrapad-annotation-menu="${occurrence.id}"`;
   if (token.shape === "text") {
-    if (occurrence.action === "highlight") return `<mark class="infrapad-annotation-mark"${h()}>${children(token.tokens)}</mark>`;
+    if (occurrence.action === "highlight") {
+      const trigger = token.control
+        ? `<button type="button" class="infrapad-annotation-menu-trigger infrapad-annotation-menu-trigger--text" ${menu} ` +
+          `aria-haspopup="dialog" aria-label="Highlight annotation options"${h()}></button>`
+        : "";
+      return `${trigger}<mark class="infrapad-annotation-mark" ${menu}${h()}>${children(token.tokens)}</mark>`;
+    }
     if (!isRevealed) return token.control ? `<span class="infrapad-annotation-hidden"${h()}>${control(false)}</span>` : "";
     return control(true) + `<span class="infrapad-annotation-revealed"${h()}>${children(token.tokens)}</span>`;
   }
   const tag = token.shape === "block" ? "div" : "span";
   if (occurrence.action === "highlight") {
-    const label = token.control ? `<span class="infrapad-annotation-label"${h()}>Highlighted</span>` : "";
+    const label = token.control
+      ? `<button type="button" class="infrapad-annotation-label" ${menu} aria-haspopup="dialog"${h()}>Highlighted</button>`
+      : "";
     return `<${tag} class="infrapad-annotation-unit infrapad-annotation-unit--highlight"${h()}>${label}${children(token.tokens)}</${tag}>`;
   }
   if (!isRevealed) {
@@ -119,6 +136,12 @@ function renderFragment(parser: Parser, token: AnnotationFragmentToken, { plan, 
   }
   return `<${tag} class="infrapad-annotation-unit infrapad-annotation-unit--revealed"${h()}>${control(true)}` +
     `<${tag} class="infrapad-annotation-revealed"${h()}>${children(token.tokens)}</${tag}></${tag}>`;
+}
+
+/** Opens the annotation menu of a hidden occurrence, next to its reveal control. */
+function menuTrigger(o: AnnotationOccurrence, hostAttribute: string): string {
+  return `<button type="button" class="infrapad-annotation-menu-trigger" data-infrapad-annotation-menu="${o.id}" ` +
+    `aria-haspopup="dialog" aria-label="Hide annotation options"${hostAttribute}>⋯</button>`;
 }
 
 function toggle(o: AnnotationOccurrence, revealed: boolean, hostAttribute: string): string {
